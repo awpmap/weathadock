@@ -10,6 +10,21 @@
     return String(ev || 'Alert').replace(/Thunderstorm/i, 'T-Storm');
   }
 
+  /* "Special Weather Statement" -> "Special statement": the second line under a statement's topic */
+  function kindOf(ev) {
+    var w = String(ev).replace(/\s+Weather\s+/i, ' ').split(' ');
+    return w.map(function (x, i) { return i ? x.toLowerCase() : x; }).join(' ');
+  }
+
+  function alertBadge(a) {
+    var ic = '<i class="p-alert-ic">' + I.gl('alert') + '</i>';
+    /* a statement's name says nothing about the weather, so its topic leads ("Patchy dense fog") */
+    if (!a.topic) return '<span class="p-alert" data-open="alerts" title="' + esc(a.event) + '">' + ic + '<span>' + esc(shortEvent(a.event)) + '</span></span>';
+    var tip = esc(a.event + ': ' + a.topic);
+    if (!dock) return '<span class="p-alert" data-open="alerts" title="' + tip + '">' + ic + '<span>' + esc(a.topic) + '</span></span>';
+    return '<span class="p-alert is-topic" data-open="alerts" title="' + tip + '">' + ic + '<span class="d-tx"><b>' + esc(a.topic) + '</b><span>' + esc(kindOf(a.event)) + '</span></span></span>';
+  }
+
   function render() {
     var s = state;
     if (!s) return;
@@ -33,7 +48,7 @@
       var hint = dock && !opt.hint ? '' : U.shortHint(s.nextPrecip, tz);
       if (a) {
         cls += ' has-alert sev-' + U.sev(a);
-        html += '<span class="p-alert" data-open="alerts" title="' + esc(a.event) + '"><i class="p-alert-ic">' + I.gl('alert') + '</i><span>' + esc(shortEvent(a.event)) + '</span></span>';
+        html += alertBadge(a);
       } else if (hint) {
         html += '<i class="p-sep"></i><span class="p-hint k-' + s.nextPrecip.kind + '">' + I.gl(U.kindGlyph(s.nextPrecip.kind)) + '<span>' + esc(hint) + '</span></span>';
       }
@@ -55,6 +70,8 @@
   /* Docked: drop the least important parts until the strip fits the free taskbar space. */
   function fit() {
     root.removeAttribute('data-fit'); root.style.maxWidth = '';
+    var tight = root.querySelector('.p-alert.is-tight');
+    if (tight) tight.classList.remove('is-tight');
     if (!dock) return;
     for (var level = 1; level <= 6 && root.scrollWidth > room; level++) root.setAttribute('data-fit', level);
     if (root.scrollWidth <= room) return;
@@ -62,6 +79,12 @@
        unavailable). It is cut short, and when too little of an alert's name would be left to
        read, its badge alone stays. */
     root.style.maxWidth = room + 'px';
+    /* a statement first gives up the line naming its kind, so its topic can be read whole */
+    var topic = root.querySelector('.p-alert.is-topic');
+    if (topic) {
+      var b = topic.querySelector('b');
+      if (b.scrollWidth > b.clientWidth) topic.classList.add('is-tight');
+    }
     var name = root.querySelector('.p-alert span');
     if (name && name.offsetWidth < 56) root.setAttribute('data-fit', 7);
   }

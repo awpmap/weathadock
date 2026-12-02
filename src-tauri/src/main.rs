@@ -564,7 +564,9 @@ fn tray_tooltip(app: &AppHandle) -> String {
     ];
     if let Some(alerts) = s["alerts"].as_array().filter(|a| !a.is_empty()) {
         let more = if alerts.len() > 1 { format!(" +{}", alerts.len() - 1) } else { String::new() };
-        parts.push(format!("⚠ {}{more}", alerts[0]["event"].as_str().unwrap_or("Alert")));
+        // A statement says what it is about ("Special Weather Statement: Patchy dense fog").
+        let topic = alerts[0]["topic"].as_str().filter(|t| !t.is_empty()).map(|t| format!(": {t}")).unwrap_or_default();
+        parts.push(format!("⚠ {}{topic}{more}", alerts[0]["event"].as_str().unwrap_or("Alert")));
     }
     if s["today"].is_object() {
         parts.push(format!("H {}°  L {}°", deg(&s["today"]["high"]), deg(&s["today"]["low"])));

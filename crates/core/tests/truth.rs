@@ -2,7 +2,7 @@
 //! whatever the services send. Each test here is one of those promises.
 use serde_json::{json, Value};
 use weathadock_core::weather::{
-    advance, alert_notice, alerts_to_announce, build_state, feels_like, ground_elevation, icon_from_text, nearby_stations, read_station, with_alerts, NwsData, Station,
+    advance, alert_notice, alert_topic, alerts_to_announce, build_state, feels_like, ground_elevation, icon_from_text, nearby_stations, read_station, with_alerts, NwsData, Station,
 };
 
 const HOUR: i64 = 3_600_000;
@@ -443,6 +443,32 @@ fn a_notification_says_what_and_until_when() {
     let open = json!({ "event": "Flood Warning", "onset": local_iso(NOW - HOUR), "ends": null, "expires": local_iso(NOW + 2 * HOUR) });
     assert_eq!(alert_notice(&open, "", NOW, -21600), ("Flood Warning".into(), "In effect now".into()));
     assert_eq!(alert_notice(&json!({}), "Chicago, IL", NOW, -21600).0, "Weather Alert");
+    let sps = json!({ "event": "Special Weather Statement", "topic": "Patchy dense fog", "ends": local_iso(hour_start(NOW) + 2 * HOUR) });
+    assert_eq!(alert_notice(&sps, "Chicago, IL", NOW, -21600).1, "Patchy dense fog · Until 4 PM · Chicago, IL");
+}
+
+#[test]
+fn a_statement_says_what_it_is_about() {
+    let sps = "Special Weather Statement";
+    // The service's own short headline comes first, without the place and the time.
+    assert_eq!(alert_topic(sps, "PATCHY DENSE FOG THIS MORNING", ""), "Patchy dense fog");
+    assert_eq!(alert_topic(sps, "A STRONG THUNDERSTORM WILL IMPACT PORTIONS OF NORTHWESTERN COOK COUNTY THROUGH 415 PM CDT", ""), "Strong thunderstorm");
+    assert_eq!(alert_topic(sps, "Snow squalls possible this afternoon", ""), "Snow squalls possible");
+    // Then the headline that opens the text, then its "* WHAT..." line.
+    assert_eq!(alert_topic(sps, "", "...AREAS OF BLACK ICE TONIGHT...\n\nTemperatures will fall below freezing."), "Areas of black ice");
+    assert_eq!(alert_topic(sps, "", "* WHAT...Gusty winds and low humidity.\n\n* WHERE...Cook County."), "Gusty winds and low humidity");
+    // A headline that names no weather falls back to the first hazard the text names.
+    assert_eq!(
+        alert_topic(sps, "SIGNIFICANT WEATHER ADVISORY FOR COOK COUNTY UNTIL 415 PM CDT", "At 342 PM CDT, Doppler radar was tracking a strong thunderstorm near Elgin. Half inch hail is possible."),
+        "Strong thunderstorms"
+    );
+    assert_eq!(alert_topic(sps, "Special Weather Statement issued December 2 at 9:10AM CST", "Light freezing drizzle may glaze untreated roads."), "Freezing drizzle");
+    // Warnings and advisories already say what they are; so does a statement with nothing usable.
+    assert_eq!(alert_topic("Winter Storm Warning", "HEAVY SNOW TONIGHT", "* WHAT...Heavy snow."), "");
+    assert_eq!(alert_topic(sps, "", "The National Weather Service will update this statement."), "");
+    assert_eq!(alert_topic("Hazardous Weather Outlook", "", "This hazardous weather outlook is for Cook County.\n\nWind chills as low as 20 below zero tonight."), "Wind chills");
+    // A headline too long to show names its hazard instead of being cut short.
+    assert_eq!(alert_topic(sps, "SCATTERED SHOWERS AND EMBEDDED THUNDERSTORMS WITH SMALL HAIL AND GUSTY WINDS", ""), "Thunderstorms");
 }
 
 // ---------------------------------------------------------------- measured where a station is near

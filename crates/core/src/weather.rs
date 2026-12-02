@@ -661,6 +661,7 @@ fn build_alerts(features: &[Value], now: i64) -> Vec<Value> {
                 "urgency": or(text(p, "urgency"), "Unknown"),
                 "certainty": or(text(p, "certainty"), "Unknown"),
                 "headline": or(text(p, "headline"), &event),
+                "topic": alert_topic(&event, p["parameters"]["NWSheadline"][0].as_str().unwrap_or(""), &text(p, "description")),
                 "description": text(p, "description"),
                 "instruction": text(p, "instruction"),
                 "onset": p["onset"].as_str().or(p["effective"].as_str()),
@@ -675,6 +676,127 @@ fn build_alerts(features: &[Value], now: i64) -> Vec<Value> {
     // Most severe first; among equals, what is happening now before what may happen later.
     out.sort_by_key(|a| (rank(&a["severity"], &SEVERITY), rank(&a["urgency"], &URGENCY), rank(&a["certainty"], &CERTAINTY)));
     out
+}
+
+/// Events whose name does not say what the weather is ("Special Weather Statement").
+fn vague_event(event: &str) -> bool {
+    let e = event.to_lowercase();
+    e.contains("statement") || e.contains("outlook") || e == "short term forecast" || e == "weather alert"
+}
+
+/// Longest topic shown, in characters.
+const TOPIC_MAX: usize = 32;
+
+/// Hazards a statement can be about, most specific first. Each is matched at the start of a word.
+const TOPIC_WORDS: [(&str, &str); 34] = [
+    ("funnel cloud", "Funnel clouds"),
+    ("snow squall", "Snow squalls"),
+    ("strong thunderstorm", "Strong thunderstorms"),
+    ("strong storm", "Strong storms"),
+    ("thunderstorm", "Thunderstorms"),
+    ("dense fog", "Dense fog"),
+    ("freezing fog", "Freezing fog"),
+    ("freezing drizzle", "Freezing drizzle"),
+    ("freezing rain", "Freezing rain"),
+    ("black ice", "Black ice"),
+    ("icy", "Icy roads"),
+    ("slick", "Slick roads"),
+    ("heavy snow", "Heavy snow"),
+    ("lake effect", "Lake-effect snow"),
+    ("lake-effect", "Lake-effect snow"),
+    ("blowing snow", "Blowing snow"),
+    ("snow", "Snow"),
+    ("sleet", "Sleet"),
+    ("hail", "Hail"),
+    ("wind chill", "Wind chills"),
+    ("gust", "Gusty winds"),
+    ("strong wind", "Strong winds"),
+    ("fire", "Fire danger"),
+    ("smoke", "Smoke"),
+    ("dust", "Blowing dust"),
+    ("heat", "Heat"),
+    ("frost", "Frost"),
+    ("freez", "Freezing temperatures"),
+    ("cold", "Cold"),
+    ("flood", "Flooding"),
+    ("rip current", "Rip currents"),
+    ("fog", "Fog"),
+    ("rain", "Rain"),
+    ("wind", "Wind"),
+];
+
+/// Words where a headline stops naming the weather and starts naming the place, the time or
+/// what it will do ("Patchy dense fog | this morning", "A strong thunderstorm | will impact ...").
+const TOPIC_STOPS: [&str; 31] = [
+    "for", "across", "over", "in", "until", "through", "thru", "this", "tonight", "today", "tomorrow", "from", "near", "along",
+    "affecting", "impacting", "will", "is", "are", "was", "has", "have", "at", "by", "on", "into", "during", "overnight",
+    "between", "expected", "remains",
+];
+
+/// What a vague alert is about, in a few words ("Patchy dense fog"), or "" when the event's
+/// own name already says it or nothing usable is found. Taken from the service's short
+/// headline, the "...headline..." that opens the text, its "* WHAT..." line, or else the first
+/// hazard the text names.
+pub fn alert_topic(event: &str, nws_headline: &str, description: &str) -> String {
+    if !vague_event(event) {
+        return String::new();
+    }
+    let opening = description.trim_start().strip_prefix("...").and_then(|r| r.split("...").next()).unwrap_or("");
+    let what = description.split("* WHAT...").nth(1).map_or("", |r| r.split("\n\n").next().unwrap_or(""));
+    let event_lc = event.to_lowercase();
+    let first_para = description.split("\n\n").find(|p| !p.trim().is_empty()).unwrap_or("");
+    [nws_headline, opening, what]
+        .into_iter()
+        .map(|h| topic_from_headline(h, &event_lc))
+        .find(|t| !t.is_empty())
+        .or_else(|| hazard_in(first_para))
+        .or_else(|| hazard_in(description))
+        .map(|t| {
+            let mut c = t.chars();
+            c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+        })
+        .unwrap_or_default()
+}
+
+fn topic_from_headline(headline: &str, event_lc: &str) -> String {
+    let h = headline.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    let h = h.trim_matches(|c: char| c == '.' || c == ',' || c == ' ' || c == '*');
+    if h.is_empty() || h.contains("in effect") || h.contains("issued") || h.contains(event_lc) {
+        return String::new();
+    }
+    let mut words: Vec<&str> = Vec::new();
+    for w in h.split(' ') {
+        if !words.is_empty() && TOPIC_STOPS.contains(&w.trim_matches(|c: char| !c.is_alphanumeric())) {
+            break;
+        }
+        words.push(w);
+    }
+    if matches!(words.first(), Some(&"a") | Some(&"an") | Some(&"the")) {
+        words.remove(0);
+    }
+    let t = words.join(" ");
+    let t = t.trim_end_matches(|c: char| !c.is_alphanumeric());
+    // A headline that names no weather ("Significant weather advisory") is not a topic.
+    let Some(hazard) = hazard_in(t) else { return String::new() };
+    // Too long to show whole: name the hazard rather than cut the sentence short.
+    if t.chars().count() > TOPIC_MAX {
+        hazard
+    } else {
+        t.to_string()
+    }
+}
+
+/// The hazard named first in `text`; where two start at the same word, the more specific.
+fn hazard_in(text: &str) -> Option<String> {
+    let t = text.to_lowercase();
+    let at_word =
+        |needle: &str| t.match_indices(needle).map(|(i, _)| i).find(|&i| t[..i].chars().next_back().map_or(true, |c| !c.is_alphabetic()));
+    TOPIC_WORDS
+        .iter()
+        .enumerate()
+        .filter_map(|(order, (needle, name))| at_word(needle).map(|pos| (pos, order, *name)))
+        .min()
+        .map(|(_, _, name)| name.to_string())
 }
 
 // ---------------------------------------------------------------- station readings
@@ -1168,7 +1290,8 @@ pub fn alerts_to_announce(alerts: &[Value], seen: &[Value]) -> (Vec<Value>, Vec<
 }
 
 /// Title and text of the notification for an alert:
-/// "Winter Storm Warning" / "Until Wed 6 AM · Springfield, IL".
+/// "Winter Storm Warning" / "Until Wed 6 AM · Springfield, IL"; a statement leads with its topic:
+/// "Special Weather Statement" / "Patchy dense fog · Until 10 AM · Springfield, IL".
 pub fn alert_notice(alert: &Value, place: &str, now: i64, offset: i32) -> (String, String) {
     let when = |ms: i64| {
         let day = if local_date(ms, offset) == local_date(now, offset) { String::new() } else { format!("{} ", weekday_of(ms, offset)) };
@@ -1183,6 +1306,10 @@ pub fn alert_notice(alert: &Value, place: &str, now: i64, offset: i32) -> (Strin
         (None, None) => "In effect now".to_string(),
     };
     let title = alert["event"].as_str().filter(|s| !s.is_empty()).unwrap_or("Weather Alert").to_string();
+    let timing = match alert["topic"].as_str().filter(|t| !t.is_empty()) {
+        Some(topic) => format!("{topic} · {timing}"),
+        None => timing,
+    };
     (title, if place.is_empty() { timing } else { format!("{timing} · {place}") })
 }
 

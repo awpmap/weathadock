@@ -1,3 +1,7 @@
+## WeathaDock 1.1.26
+
+**Statements say what they are about.** A Special Weather Statement (and other statements and outlooks whose name doesn't say what the weather is) now shows its topic right on the taskbar, such as "Patchy dense fog" over "Special statement", so you know without clicking. The tray tooltip and the notification say it too. Warnings and advisories look the same as before, and where the weather sits on the taskbar is unchanged.
+
 ## WeathaDock 1.1.25
 
 **A cleaner uninstall.** When you choose to remove your data while uninstalling, the settings and saved places left behind by the old 1.0 versions go too.

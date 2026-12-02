@@ -313,6 +313,15 @@
   function buildFor(zip) {
     useZip(zip || '62701');
     var st = withStale(build(scenarioFor(zip)));
+    if (params.get('statement') === '1' && st.status === 'ok') {   /* design aid: a statement with its topic */
+      st.alerts = [{
+        id: 'urn:oid:2.49.0.1.840.0.mock.sps', event: 'Special Weather Statement', severity: 'Moderate', urgency: 'Expected', certainty: 'Observed',
+        headline: 'Special Weather Statement issued by NWS Lincoln IL', topic: params.get('topic') || 'Patchy dense fog',
+        description: '...PATCHY DENSE FOG THIS MORNING...\n\nVisibility of a quarter mile or less at times in fog. Slow down and leave extra distance.',
+        instruction: '', onset: iso(Date.now() - 30 * MIN), ends: iso(Date.now() + 150 * MIN), expires: iso(Date.now() + 150 * MIN),
+        sender: 'NWS Lincoln IL', areaDesc: 'Sangamon; Menard'
+      }];
+    }
     if (params.get('long') === '1' && st.location) {   /* design aid: stress truncation */
       st.location.city = 'Rancho Santa Margarita Heights';
       if (st.alerts.length) st.alerts[0].event = 'Particularly Dangerous Situation Severe Thunderstorm Warning';

@@ -18,11 +18,14 @@
 
   function alertBadge(a) {
     var ic = '<i class="p-alert-ic">' + I.gl('alert') + '</i>';
-    /* a statement's name says nothing about the weather, so its topic leads ("Patchy dense fog") */
-    if (!a.topic) return '<span class="p-alert" data-open="alerts" title="' + esc(a.event) + '">' + ic + '<span>' + esc(shortEvent(a.event)) + '</span></span>';
-    var tip = esc(a.event + ': ' + a.topic);
-    if (!dock) return '<span class="p-alert" data-open="alerts" title="' + tip + '">' + ic + '<span>' + esc(a.topic) + '</span></span>';
-    return '<span class="p-alert is-topic" data-open="alerts" title="' + tip + '">' + ic + '<span class="d-tx"><b>' + esc(a.topic) + '</b><span>' + esc(kindOf(a.event)) + '</span></span></span>';
+    /* a statement's name says nothing about the weather, so its topic leads ("Patchy dense fog");
+       how much snow, ice or rain the alert expects goes under it ("Snow 4–8 in") */
+    var lead = a.topic || shortEvent(a.event);
+    var sub = a.amount || (a.topic ? kindOf(a.event) : '');
+    var tip = esc(a.event + (a.topic ? ': ' + a.topic : '') + (a.amount ? ' · ' + a.amount : ''));
+    if (!dock) return '<span class="p-alert" data-open="alerts" title="' + tip + '">' + ic + '<span>' + esc(lead) + '</span></span>';
+    if (!sub) return '<span class="p-alert" data-open="alerts" title="' + tip + '">' + ic + '<span>' + esc(lead) + '</span></span>';
+    return '<span class="p-alert is-topic' + (a.amount ? ' has-amount' : '') + '" data-open="alerts" title="' + tip + '">' + ic + '<span class="d-tx"><b>' + esc(lead) + '</b><span>' + esc(sub) + '</span></span></span>';
   }
 
   function render() {
@@ -79,8 +82,9 @@
        unavailable). It is cut short, and when too little of an alert's name would be left to
        read, its badge alone stays. */
     root.style.maxWidth = room + 'px';
-    /* a statement first gives up the line naming its kind, so its topic can be read whole */
-    var topic = root.querySelector('.p-alert.is-topic');
+    /* a statement first gives up the line naming its kind, so its topic can be read whole;
+       an expected amount is worth more than the rest of an alert's name, so it stays */
+    var topic = root.querySelector('.p-alert.is-topic:not(.has-amount)');
     if (topic) {
       var b = topic.querySelector('b');
       if (b.scrollWidth > b.clientWidth) topic.classList.add('is-tight');

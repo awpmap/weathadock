@@ -401,3 +401,13 @@ What main guarantees, and what the pages must keep to:
   they are.
 - **Time passing.** When `current` takes the forecast for the present hour after 90 minutes
   without fresh data, `observedAt` and `station` become null with the readings.
+
+## Revision 9: how much an alert expects
+
+- **`alerts[].amount`** is how much snow, ice or rain the alert's own text says will fall, as
+  shown: "Snow 4–8 in", "Snow 2–4 in · ice ¼ in", "Rain up to 2 in", "Ice glaze", or "" when
+  the text states no amount. Amounts that have already fallen and rates per hour are left out.
+  Only the alert's figures are used, never the model's, so the two cannot disagree.
+- **Where:** the docked strip shows it under the alert's name (it stays when room is short; the
+  name is cut first), the tray tooltip and the notification add it, and the detail window shows
+  it on the overview banner and as an "Expected" chip on the alert.

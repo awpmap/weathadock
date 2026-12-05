@@ -143,7 +143,7 @@
         headline: 'Winter Weather Advisory issued by NWS Lincoln IL, in effect until 6 AM CST',
         description: '* WHAT...Snow. Additional snow accumulations of 2 to 4 inches.\n\n* WHERE...Portions of central and west central Illinois, including Sangamon, Menard and Christian Counties.\n\n* WHEN...Until 6 AM CST.\n\n* IMPACTS...Roads, and especially bridges and overpasses, will likely become slick and hazardous. The hazardous conditions could impact the morning commute.',
         instruction: 'Slow down and use caution while traveling.\n\nThe latest road conditions for Illinois can be obtained by calling 1-800-452-4368.',
-        on: -240, end: 530, exp: 530, sender: 'NWS Lincoln IL', areaDesc: 'Sangamon; Menard; Christian; Logan'
+        amount: 'Snow 2–4 in', on: -240, end: 530, exp: 530, sender: 'NWS Lincoln IL', areaDesc: 'Sangamon; Menard; Christian; Logan'
       }]
     },
     'severe-alert': {
@@ -287,7 +287,7 @@
         return {
           id: a.id, event: a.event, severity: a.severity, urgency: a.urgency, certainty: a.certainty, headline: a.headline,
           description: a.description, instruction: a.instruction, onset: iso(now + a.on * MIN), ends: iso(now + a.end * MIN),
-          expires: iso(now + a.exp * MIN), sender: a.sender, areaDesc: a.areaDesc
+          expires: iso(now + a.exp * MIN), sender: a.sender, areaDesc: a.areaDesc, amount: a.amount || ''
         };
       })
     };

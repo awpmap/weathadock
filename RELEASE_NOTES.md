@@ -1,3 +1,7 @@
+## WeathaDock 1.1.27
+
+**How much snow, ice or rain.** When a Weather Service alert states how much is expected, such as "Total snow accumulations of 4 to 8 inches", the docked weather shows it under the alert's name ("Snow 4–8 in"). The tray tooltip, the notification and the alert in the app say it too. The figure is the forecasters' own, from the alert itself, so it never disagrees with it. Alerts that state no amount look the same as before, and where the weather sits on the taskbar is unchanged.
+
 ## WeathaDock 1.1.26
 
 **Statements say what they are about.** A Special Weather Statement (and other statements and outlooks whose name doesn't say what the weather is) now shows its topic right on the taskbar, such as "Patchy dense fog" over "Special statement", so you know without clicking. The tray tooltip and the notification say it too. Warnings and advisories look the same as before, and where the weather sits on the taskbar is unchanged.

@@ -662,6 +662,7 @@ fn build_alerts(features: &[Value], now: i64) -> Vec<Value> {
                 "certainty": or(text(p, "certainty"), "Unknown"),
                 "headline": or(text(p, "headline"), &event),
                 "topic": alert_topic(&event, p["parameters"]["NWSheadline"][0].as_str().unwrap_or(""), &text(p, "description")),
+                "amount": alert_amount(&text(p, "description")),
                 "description": text(p, "description"),
                 "instruction": text(p, "instruction"),
                 "onset": p["onset"].as_str().or(p["effective"].as_str()),
@@ -797,6 +798,203 @@ fn hazard_in(text: &str) -> Option<String> {
         .filter_map(|(order, (needle, name))| at_word(needle).map(|pos| (pos, order, *name)))
         .min()
         .map(|(_, _, name)| name.to_string())
+}
+
+/// How much snow, ice or rain an alert says will fall ("Snow 4–8 in", "Snow 2–4 in · Ice ¼ in"),
+/// or "" when its text states no amount. Only the forecasters' own figures are used: an amount
+/// that has already fallen, or a rate per hour, is not a forecast total.
+pub fn alert_amount(description: &str) -> String {
+    let text = description.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase().replace("...", ". ");
+    let mut found: Vec<(&str, String)> = Vec::new();
+    for sentence in text.split(|c| c == ';' || c == '*').flat_map(|s| s.split(". ")) {
+        if ["fallen", "fell", "so far", "observed", "reported", "already", "since"].iter().any(|w| sentence.contains(w)) {
+            continue;
+        }
+        let words: Vec<&str> = sentence
+            .split(|c: char| c.is_whitespace() || c == ',' || c == '(' || c == ')')
+            .map(|w| w.trim_end_matches(|c: char| c == '.' || c == ':'))
+            .filter(|w| !w.is_empty())
+            .collect();
+        for (kind, amount) in amounts_in(&words) {
+            if found.len() < 2 && !found.iter().any(|(k, _)| *k == kind) {
+                found.push((kind, amount));
+            }
+        }
+    }
+    found.iter().enumerate().map(|(i, (k, a))| if i == 0 { format!("{k} {a}") } else { format!("{} {a}", k.to_lowercase()) }).collect::<Vec<_>>().join(" · ")
+}
+
+/// The kind of precipitation a word names, where the words before it can change it
+/// ("freezing rain" is ice).
+fn precip_word(words: &[&str], i: usize) -> Option<&'static str> {
+    match words[i] {
+        "snow" | "snowfall" | "sleet" => Some("Snow"),
+        "ice" | "icing" => Some("Ice"),
+        "rain" | "rainfall" if i > 0 && words[i - 1] == "freezing" => Some("Ice"),
+        "rain" | "rainfall" => Some("Rain"),
+        _ => None,
+    }
+}
+
+fn amounts_in(words: &[&str]) -> Vec<(&'static str, String)> {
+    let mut out = Vec::new();
+    for i in 0..words.len() {
+        // "Snow accumulations of 4 to 8 inches", "Rainfall totals between 2 and 4 inches",
+        // "Additional snowfall of 1 to 2 inches", "Ice accumulations of a light glaze".
+        if let Some(kind) = precip_word(words, i) {
+            let mut j = i + 1;
+            while j < words.len() && matches!(words[j], "and" | "sleet" | "snow" | "storm" | "total" | "new") {
+                j += 1;
+            }
+            if j < words.len() && matches!(words[j], "accumulation" | "accumulations" | "amount" | "amounts" | "total" | "totals") {
+                j += 1;
+            } else if !matches!(words[i], "snowfall" | "rainfall") {
+                continue;
+            }
+            if let Some(a) = quantity(&words[j..]) {
+                out.push((kind, a));
+            }
+            continue;
+        }
+        // "Up to an inch of snow is possible", "1 to 2 inches of rain".
+        if i > 0 && matches!(words[i], "inch" | "inches" | "foot" | "feet") && words.get(i + 1) == Some(&"of") {
+            let mut k = i + 2;
+            while k < words.len() && matches!(words[k], "additional" | "new" | "heavy" | "wet" | "freezing") {
+                k += 1;
+            }
+            let Some(kind) = (k < words.len()).then(|| precip_word(words, k)).flatten() else { continue };
+            if matches!(words.get(k + 1), Some(&"per") | Some(&"an") | Some(&"in")) {
+                continue;
+            }
+            let start = (0..i).rev().take(7).last().unwrap_or(0);
+            if let Some(a) = (start..i).find_map(|s| quantity(&words[s..=i])) {
+                out.push((kind, a));
+            }
+        }
+    }
+    out
+}
+
+fn number_word(w: &str) -> Option<f64> {
+    let n = match w {
+        "a" | "an" | "one" => 1.0,
+        "two" => 2.0,
+        "three" => 3.0,
+        "four" => 4.0,
+        "five" => 5.0,
+        "six" => 6.0,
+        "seven" => 7.0,
+        "eight" => 8.0,
+        "nine" => 9.0,
+        "ten" => 10.0,
+        "eleven" => 11.0,
+        "twelve" => 12.0,
+        "half" => 0.5,
+        "quarter" => 0.25,
+        "tenth" => 0.1,
+        "trace" => 0.0,
+        _ => return w.parse::<f64>().ok().filter(|n| n.is_finite() && *n >= 0.0 && *n < 1000.0),
+    };
+    Some(n)
+}
+
+/// A figure and its unit in inches: "4", "a half", "one tenth", "a quarter of an inch".
+fn figure(w: &[&str]) -> Option<(f64, usize)> {
+    if matches!(w, ["a", "trace", ..]) {
+        return Some((0.0, 2));
+    }
+    let first = number_word(w.first()?)?;
+    // "three quarters", "two tenths"
+    if let Some(part) = w.get(1).and_then(|x| match *x { "quarters" => Some(0.25), "tenths" => Some(0.1), _ => None }) {
+        return Some((first * part, 2));
+    }
+    // "a half", "one quarter", "a tenth"
+    if let Some(part) = w.get(1).filter(|x| matches!(**x, "half" | "quarter" | "tenth")) {
+        if matches!(w[0], "a" | "an" | "one") {
+            return Some((number_word(part)?, 2));
+        }
+    }
+    Some((first, 1))
+}
+
+/// Inches per unit word, and how many words the unit took ("of an inch" is three).
+fn unit(w: &[&str]) -> Option<(f64, usize)> {
+    let skip = if w.first() == Some(&"of") && matches!(w.get(1), Some(&"an") | Some(&"a")) { 2 } else { 0 };
+    match *w.get(skip)? {
+        "inch" | "inches" => Some((1.0, skip + 1)),
+        "foot" | "feet" => Some((12.0, skip + 1)),
+        _ => None,
+    }
+}
+
+/// "of 4 to 8 inches" -> "4–8 in"; "up to one inch" -> "up to 1 in"; "of a light glaze" -> "glaze".
+fn quantity(w: &[&str]) -> Option<String> {
+    let mut i = 0;
+    let mut bound = "";
+    while i < w.len() {
+        match w[i] {
+            "of" | "generally" | "around" | "near" | "about" | "approximately" | "roughly" | "mainly" | "mostly" | "between" | "from" | "range" | "ranging" => i += 1,
+            "up" if w.get(i + 1) == Some(&"to") => {
+                bound = "up to ";
+                i += 2;
+            }
+            "less" | "under" if bound.is_empty() => {
+                bound = "under ";
+                i += if w.get(i + 1) == Some(&"than") { 2 } else { 1 };
+            }
+            _ => break,
+        }
+    }
+    let w = &w[i..];
+    if bound.is_empty() && matches!(w, ["a", "light", "glaze", ..] | ["a", "glaze", ..] | ["light", "glaze", ..] | ["a", "light", "coating", ..]) {
+        return Some("glaze".to_string());
+    }
+    // "2-4" as one word
+    let split: Vec<String>;
+    let w: Vec<&str> = if let Some((a, b)) = w.first().and_then(|x| x.split_once('-')).filter(|(a, b)| a.parse::<f64>().is_ok() && b.parse::<f64>().is_ok()) {
+        split = vec![a.to_string(), "to".to_string(), b.to_string()];
+        split.iter().map(String::as_str).chain(w[1..].iter().copied()).collect()
+    } else {
+        w.to_vec()
+    };
+    let (lo, n) = figure(&w)?;
+    let mut j = n;
+    let lo_unit = unit(&w[j..]);
+    if let Some((_, u)) = lo_unit {
+        j += u;
+    }
+    let mut hi = None;
+    if matches!(w.get(j), Some(&"to") | Some(&"and")) {
+        if let Some((h, n)) = figure(&w[j + 1..]) {
+            hi = Some(h);
+            j += 1 + n;
+        }
+    }
+    let (per, _) = unit(&w[j..]).or(lo_unit.filter(|_| hi.is_none()))?;
+    // A figure that came with its own unit ("8 inches to a foot") keeps it.
+    let lo = lo * lo_unit.map_or(per, |(u, _)| u);
+    let hi = hi.map(|h| h * per);
+    let (lo, hi) = match hi {
+        Some(h) if h <= lo => (h, None),
+        h => (lo, h),
+    };
+    let feet = lo >= 12.0 && lo % 12.0 == 0.0 && hi.map_or(true, |h| h % 12.0 == 0.0);
+    let show = |v: f64| {
+        let v = if feet { v / 12.0 } else { v };
+        match v {
+            x if x == 0.25 => "¼".to_string(),
+            x if x == 0.5 => "½".to_string(),
+            x if x == 0.75 => "¾".to_string(),
+            x => format!("{}", (x * 100.0).round() / 100.0),
+        }
+    };
+    let u = if feet { "ft" } else { "in" };
+    Some(match hi {
+        _ if lo == 0.0 && hi.is_none() => return None,
+        Some(h) if lo == 0.0 => format!("up to {} {u}", show(h)),
+        Some(h) => format!("{}{}–{} {u}", bound, show(lo), show(h)),
+        None => format!("{}{} {u}", bound, show(lo)),
+    })
 }
 
 // ---------------------------------------------------------------- station readings
@@ -1306,10 +1504,8 @@ pub fn alert_notice(alert: &Value, place: &str, now: i64, offset: i32) -> (Strin
         (None, None) => "In effect now".to_string(),
     };
     let title = alert["event"].as_str().filter(|s| !s.is_empty()).unwrap_or("Weather Alert").to_string();
-    let timing = match alert["topic"].as_str().filter(|t| !t.is_empty()) {
-        Some(topic) => format!("{topic} · {timing}"),
-        None => timing,
-    };
+    let lead: Vec<&str> = ["topic", "amount"].iter().filter_map(|k| alert[*k].as_str().filter(|t| !t.is_empty())).collect();
+    let timing = if lead.is_empty() { timing } else { format!("{} · {timing}", lead.join(" · ")) };
     (title, if place.is_empty() { timing } else { format!("{timing} · {place}") })
 }
 

@@ -2,7 +2,7 @@
 //! whatever the services send. Each test here is one of those promises.
 use serde_json::{json, Value};
 use weathadock_core::weather::{
-    advance, alert_notice, alert_topic, alerts_to_announce, build_state, feels_like, ground_elevation, icon_from_text, nearby_stations, read_station, with_alerts, NwsData, Station,
+    advance, alert_amount, alert_notice, alert_topic, alerts_to_announce, build_state, feels_like, ground_elevation, icon_from_text, nearby_stations, read_station, with_alerts, NwsData, Station,
 };
 
 const HOUR: i64 = 3_600_000;
@@ -445,6 +445,8 @@ fn a_notification_says_what_and_until_when() {
     assert_eq!(alert_notice(&json!({}), "Chicago, IL", NOW, -21600).0, "Weather Alert");
     let sps = json!({ "event": "Special Weather Statement", "topic": "Patchy dense fog", "ends": local_iso(hour_start(NOW) + 2 * HOUR) });
     assert_eq!(alert_notice(&sps, "Chicago, IL", NOW, -21600).1, "Patchy dense fog · Until 4 PM · Chicago, IL");
+    let storm = json!({ "event": "Winter Storm Warning", "topic": "", "amount": "Snow 6–10 in", "ends": local_iso(hour_start(NOW) + 2 * HOUR) });
+    assert_eq!(alert_notice(&storm, "Chicago, IL", NOW, -21600).1, "Snow 6–10 in · Until 4 PM · Chicago, IL");
 }
 
 #[test]
@@ -813,4 +815,31 @@ fn nothing_the_services_send_can_crash_the_merge() {
         }
     }
     assert!(built > 100, "most damaged answers still produce a forecast ({built})");
+}
+
+#[test]
+fn an_alert_says_how_much_will_fall() {
+    // Winter products: the "* WHAT..." line states the total.
+    assert_eq!(alert_amount("* WHAT...Heavy snow expected. Total snow accumulations of 6 to 10 inches. Winds gusting as high as 35 mph.\n\n* WHERE...Cook County."), "Snow 6–10 in");
+    assert_eq!(alert_amount("* WHAT...Snow. Additional snow accumulations between 2 and 4 inches."), "Snow 2–4 in");
+    assert_eq!(alert_amount("* WHAT...Lake effect snow. Total snow accumulations of 1 to 2 feet, with localized amounts up to 30 inches."), "Snow 1–2 ft");
+    assert_eq!(alert_amount("* WHAT...Mixed precipitation. Total snow and sleet accumulations of 2 to 4 inches and ice accumulations of around one tenth of an inch."), "Snow 2–4 in · ice 0.1 in");
+    assert_eq!(alert_amount("* WHAT...Freezing rain. Total ice accumulations of a quarter of an inch."), "Ice ¼ in");
+    assert_eq!(alert_amount("* WHAT...Freezing drizzle. Ice accumulations of a light glaze."), "Ice glaze");
+    assert_eq!(alert_amount("* WHAT...Snow. Total snow accumulations up to one inch."), "Snow up to 1 in");
+    assert_eq!(alert_amount("* WHAT...Snow. Total snow accumulations of a trace to 2 inches."), "Snow up to 2 in");
+    assert_eq!(alert_amount("* WHAT...Snow. Total snow accumulations of 8 inches to a foot."), "Snow 8–12 in");
+    assert_eq!(alert_amount("* WHAT...Snow. Total snow accumulations of 2-4 inches."), "Snow 2–4 in");
+    // Flood products and statements.
+    assert_eq!(alert_amount("* WHAT...Flooding caused by excessive rainfall is possible.\n\n* ADDITIONAL DETAILS...\n  - Rainfall totals of 2 to 4 inches with locally higher amounts are expected."), "Rain 2–4 in");
+    assert_eq!(alert_amount("Snow showers will move through this evening. Up to an inch of snow is possible, which may make roads slick."), "Snow up to 1 in");
+    assert_eq!(alert_amount("Rainfall amounts between a half and three quarters of an inch."), "Rain ½–¾ in");
+    assert_eq!(alert_amount("Heavy rain could bring 1 to 2 inches of rain to the area tonight."), "Rain 1–2 in");
+    // What has already fallen, or how fast it falls, is not a forecast total.
+    assert_eq!(alert_amount("Between 2 and 3 inches of rain have already fallen. Additional rainfall is possible."), "");
+    assert_eq!(alert_amount("Snowfall rates of 1 to 2 inches per hour are possible."), "");
+    assert_eq!(alert_amount("Rain could fall at 1 inch of rain per hour."), "");
+    assert_eq!(alert_amount("* WHAT...Southwest winds 25 to 35 mph with gusts up to 50 mph."), "");
+    assert_eq!(alert_amount("* WHAT...Dense fog with visibility one quarter mile or less."), "");
+    assert_eq!(alert_amount(""), "");
 }

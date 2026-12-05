@@ -250,7 +250,7 @@
     var html = '';
     if (s.alerts && s.alerts.length) {
       html += '<div class="ov-alerts">' + s.alerts.map(function (a) {
-        return '<button class="ov-alert sev-' + U.sev(a) + '" data-go="alerts"><span class="ov-alert-ic">' + I.gl('alert') + '</span><span class="ov-alert-tx"><div class="ov-alert-ev">' + esc(a.event) + '</div><div class="ov-alert-sub">' + alertWhen(a).replace(/<\/?b>/g, '') + ' · ' + esc(a.areaDesc || a.sender || '') + '</div></span>' + I.gl('chevron-right') + '</button>';
+        return '<button class="ov-alert sev-' + U.sev(a) + '" data-go="alerts"><span class="ov-alert-ic">' + I.gl('alert') + '</span><span class="ov-alert-tx"><div class="ov-alert-ev">' + esc(a.event) + '</div><div class="ov-alert-sub">' + (a.amount ? esc(a.amount) + ' · ' : '') + alertWhen(a).replace(/<\/?b>/g, '') + ' · ' + esc(a.areaDesc || a.sender || '') + '</div></span>' + I.gl('chevron-right') + '</button>';
       }).join('') + '</div>';
     }
     html += '<div class="ov-hero"><div><div class="ov-temp">' + (c.temp == null ? '–' : U.whole(c.temp) + '<sup>°</sup>') + '</div>' +
@@ -549,6 +549,7 @@
       var sv = U.sev(a);
       html += '<article class="card al sev-' + sv + '"><div class="al-top"><span class="al-ic">' + I.gl('alert') + '</span><div><h2 class="al-ev">' + esc(a.event) + '</h2><div class="al-when">' + alertWhen(a) + '</div></div></div>' +
         '<div class="chips"><span class="chip is-sev">' + esc(sv === 'Unknown' ? 'Severity unknown' : sv) + '</span>' +
+        (a.amount ? '<span class="chip">Expected <b>' + esc(a.amount) + '</b></span>' : '') +
         (a.urgency ? '<span class="chip">Urgency <b>' + esc(a.urgency) + '</b></span>' : '') +
         (a.certainty ? '<span class="chip">Certainty <b>' + esc(a.certainty) + '</b></span>' : '') +
         (a.onset ? '<span class="chip">Began <b>' + esc(U.when(a.onset, zone, now)) + '</b></span>' : '') +

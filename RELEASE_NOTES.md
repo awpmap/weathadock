@@ -1,3 +1,15 @@
+## WeathaDock 1.1.28
+
+**Old weather says it is old.** If the forecast can't be refreshed for a while, the docked weather says "As of 2:31 PM" under the conditions and the temperature steps back, so an old reading is never taken for the current one.
+
+**Its own right-click menu.** Right-clicking the docked weather now shows the taskbar menu (open, refresh, alerts, settings), not the desktop widget's. A click that wobbles a little on the way still opens the app.
+
+**Rain on time.** The heads-up such as "Rain in 25 min" came about 15 minutes late. It now starts when the rain does.
+
+**Small things that were not quite true.** A charging mouse no longer says "Charge now", and the words of a sleeping mouse's last reading stay readable. "Weather unavailable" no longer flashes in the first moments after signing in. The 7-day list shows each night's own picture and draws today as night in the evening. An alert that has not begun no longer says "Began". When more than three alerts arrive at once, the rest are announced a moment later instead of not at all. The app window keeps your place, hover and selection while it updates.
+
+Where the weather sits on the taskbar is unchanged.
+
 ## WeathaDock 1.1.27
 
 **How much snow, ice or rain.** When a Weather Service alert states how much is expected, such as "Total snow accumulations of 4 to 8 inches", the docked weather shows it under the alert's name ("Snow 4–8 in"). The tray tooltip, the notification and the alert in the app say it too. The figure is the forecasters' own, from the alert itself, so it never disagrees with it. Alerts that state no amount look the same as before, and where the weather sits on the taskbar is unchanged.

@@ -252,7 +252,8 @@
       var wd = new Date(Date.UTC(+p.year, +p.month - 1, +p.day)).getUTCDay();
       daily.push({
         date: p.year + '-' + p.month + '-' + p.day, name: d === 0 ? 'Today' : names[wd],
-        high: sc.highs[d], low: sc.lows[d], icon: sc.icons[d], condition: label(sc.icons[d], true), precipProb: sc.pops[d],
+        high: sc.highs[d], low: sc.lows[d], icon: sc.icons[d], condition: label(sc.icons[d], d > 0 || isDayAt(now)), precipProb: sc.pops[d],
+        nightIcon: sc.icons[Math.min(6, d + (sc.pops[d] > 50 ? 0 : 1))] === 'wind' ? 'clear' : sc.icons[d], dayPart: d === 0 && !isDayAt(now) ? false : undefined,
         dayText: d === 0 && !isDayAt(now) ? '' : (d === 0 ? sc.summary : dayText(sc.icons[d], sc.highs[d], sc.winds[d])),
         nightText: d === 0 && !isDayAt(now) ? sc.summary : nightText(sc.icons[Math.min(6, d + (sc.pops[d] > 50 ? 0 : 1))] === 'wind' ? 'clear' : sc.icons[d], sc.lows[d], sc.winds[d].replace(/, with gusts.*$/, '')),
         sunrise: iso(midnight + d * 24 * HOUR + (SUNRISE + d) * MIN), sunset: iso(midnight + d * 24 * HOUR + (SUNSET - d) * MIN)
@@ -473,7 +474,7 @@
     windowControl: function (action) { log('windowControl', action); },
     moveBy: function (dx, dy) { log('moveBy', dx, dy); },
     dragEnd: function () { log('dragEnd'); },
-    getBattery: function () { var b = params.get('battery'); var old = params.get('age'); var on = !old && params.get('charging') === '1'; var t = { good: 'Good', mid: 'Mid', low: 'Low', urgent: 'Charge now' }; return Promise.resolve(t[b] ? { tier: b, label: t[b], charging: on, low: b === 'low' && !on, urgent: b === 'urgent' && !on, stale: !!old, age: old || null } : null); },
+    getBattery: function () { var b = params.get('battery'); var old = params.get('age'); var on = !old && params.get('charging') === '1'; var t = { good: 'Good', mid: 'Mid', low: 'Low', urgent: 'Charge now' }; return Promise.resolve(t[b] ? { tier: b, label: b === 'urgent' && on ? 'Low' : t[b], charging: on, low: b === 'low' && !on, urgent: b === 'urgent' && !on, stale: !!old, age: old || null } : null); },
     getBatteryLog: function () { return Promise.resolve('WeathaDock mouse battery details\n12:00:00 c547/01: mouse, feature 1004, bytes [2d, 04, 00, 00], 45% -> steadied 45%, shown Mid\n'); },
     onBattery: function () {},
     getDock: function () { return Promise.resolve({ room: Number(params.get('room') || 0), light: params.get('bar') === 'light' }); },

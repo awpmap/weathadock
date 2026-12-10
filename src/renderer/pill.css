@@ -66,6 +66,8 @@ body { display: flex; align-items: center; text-shadow: 0 1px 2px rgba(0, 0, 0, 
 .d-tx b { display: block; height: 16px; line-height: 16px; font-size: 12.5px; font-weight: 600; color: var(--t1); overflow: hidden; text-overflow: ellipsis; max-width: 170px; font-variant-numeric: tabular-nums; }
 .d-tx span { display: block; height: 14px; line-height: 14px; font-size: 11px; color: var(--t2); font-variant-numeric: tabular-nums; }
 .pill.is-dock > .d-tx { margin-left: -4px; }
+/* old data ("As of 2:31 PM" under the conditions): the temperature steps back */
+.pill.is-dock.is-stale .p-temp { opacity: .6; }
 .pill.is-dock .p-sep { height: 22px; }
 .pill.is-dock .p-alert { max-width: 190px; }
 /* a statement's topic over its kind, or an alert over its expected amount, in the strip's two-line grid */
@@ -122,8 +124,8 @@ body { display: flex; align-items: center; text-shadow: 0 1px 2px rgba(0, 0, 0, 
 
 /* mouse battery: same icon + two-line block as the hours */
 .d-batt .gl { font-size: 19px; flex: none; }
-/* an old reading (mouse asleep or off) steps back */
-.d-batt.is-stale { opacity: .5; }
+/* an old reading (mouse asleep or off) steps back: the mouse dims, its words stay readable */
+.d-batt.is-stale .gl { opacity: .5; }
 .d-batt.is-low b, .d-batt.is-low .gl { color: #ffc15e; }
 .d-batt.is-urgent b, .d-batt.is-urgent .gl { color: #ff7a6b; }
 [data-bar="light"][data-glass="none"] .d-batt.is-low b, [data-bar="light"][data-glass="none"] .d-batt.is-low .gl { color: #9a5b00; }

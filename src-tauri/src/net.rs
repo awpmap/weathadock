@@ -181,14 +181,14 @@ impl Net {
         }
         let now = chrono_now_ms();
         weather::build_state(loc, nws.as_ref(), om.as_ref(), reading.as_ref(), now, previous)
-            .ok_or_else(|| "Could not reach the National Weather Service or Open-Meteo. Check your internet connection.".to_string())
+            .ok_or_else(|| "Couldn’t reach the National Weather Service or Open-Meteo. Check your internet connection.".to_string())
     }
 
     /// Resolve a US zip code to `{ ok, zip, city, state, lat, lon }` or `{ ok: false, error }`.
     pub async fn lookup_zip(&self, input: &str) -> Value {
         let zip = input.trim();
         if zip.len() != 5 || !zip.chars().all(|c| c.is_ascii_digit()) {
-            return json!({ "ok": false, "error": "Enter a 5-digit US zip code." });
+            return json!({ "ok": false, "error": "Enter a 5-digit US ZIP code." });
         }
         let mut network_error = false;
         match self.get_json(&format!("https://api.zippopotam.us/us/{zip}"), "application/json", 0).await {
@@ -220,7 +220,7 @@ impl Net {
             Err(_) => network_error = true,
         }
         if network_error {
-            json!({ "ok": false, "error": "Could not reach the zip lookup service. Check your connection and try again." })
+            json!({ "ok": false, "error": "Couldn’t reach the ZIP code lookup service. Check your connection and try again." })
         } else {
             json!({ "ok": false, "error": format!("No US location found for {zip}.") })
         }

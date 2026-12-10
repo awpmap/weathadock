@@ -79,6 +79,9 @@ struct Shared {
     pending_section: Mutex<Option<String>>,
     covered: Mutex<Covered>,
     quitting: AtomicBool,
+    /// When the app started: at login the network is often not up yet, so a first failure
+    /// in the first two minutes is still "loading", not "unavailable".
+    started: std::time::Instant,
 }
 
 #[derive(Default)]
@@ -234,7 +237,11 @@ fn compose(app: &AppHandle) -> Value {
     let failure = st.failure.lock().unwrap().clone();
     let base = st.cache.lock().unwrap().get(loc["zip"].as_str().unwrap_or("")).cloned();
     let Some(base) = base else {
-        return weather::empty_state(if failure.is_some() { "error" } else { "loading" }, failure.as_ref().map(|f| f.0.as_str()), Some(&loc));
+        // Nothing to show yet. A failure the person asked about is reported at once; an automatic
+        // one in the first two minutes (network still coming up at login) keeps "Loading".
+        let settling = st.started.elapsed() < std::time::Duration::from_secs(120);
+        let report = failure.as_ref().filter(|(_, asked)| *asked || !settling);
+        return weather::empty_state(if report.is_some() { "error" } else { "loading" }, report.map(|f| f.0.as_str()), Some(&loc));
     };
     let now = now_ms();
     let mut shown = weather::advance(&base, now).unwrap_or(base);
@@ -436,7 +443,7 @@ fn battery_info(app: &AppHandle) -> Value {
             let age = battery_age(app);
             // An old reading says nothing about charging right now.
             let (charging, stale) = (charging && age < 0, age >= 0);
-            json!({ "tier": tier.id(), "label": tier.label(), "charging": charging,
+            json!({ "tier": tier.id(), "label": tier.label_when(charging), "charging": charging,
                     "low": tier == Tier::Low && !charging, "urgent": tier == Tier::Urgent && !charging,
                     "stale": stale, "age": if stale { Value::from(age_text(age)) } else { Value::Null } })
         }
@@ -528,16 +535,18 @@ fn check_battery(app: &AppHandle, now: bool) {
 fn notify_alerts(app: &AppHandle, state: &Value) {
     let alerts = state["alerts"].as_array().cloned().unwrap_or_default();
     let seen: Vec<Value> = setting(app, "notifiedAlerts").as_array().cloned().unwrap_or_default();
-    let (news, record) = weather::alerts_to_announce(&alerts, &seen);
+    // Three notifications at a time at most; more news waits for the next check.
+    let on = flag(app, "alertNotifications");
+    let (news, record) = weather::alerts_to_announce(&alerts, &seen, if on { 3 } else { usize::MAX });
     if record != seen {
         store(app, |d| d["notifiedAlerts"] = json!(record));
     }
-    if !flag(app, "alertNotifications") {
+    if !on {
         return;
     }
     let place = active_location(app).map(|l| place_label(&l)).unwrap_or_default();
     let offset = state["utcOffset"].as_i64().unwrap_or(0) as i32;
-    for alert in news.iter().take(3) {
+    for alert in &news {
         let (title, body) = weather::alert_notice(alert, &place, now_ms(), offset);
         let _ = app.notification().builder().title(title).body(body).show();
     }
@@ -571,7 +580,7 @@ fn tray_tooltip(app: &AppHandle) -> String {
         parts.push(format!("⚠ {}{topic}{amount}{more}", alerts[0]["event"].as_str().unwrap_or("Alert")));
     }
     if s["today"].is_object() {
-        parts.push(format!("H {}°  L {}°", deg(&s["today"]["high"]), deg(&s["today"]["low"])));
+        parts.push(format!("H {}° · L {}°", deg(&s["today"]["high"]), deg(&s["today"]["low"])));
     }
     if let Some(h) = s["nextPrecip"]["headline"].as_str().filter(|h| !h.is_empty()) {
         parts.push(h.to_string());
@@ -611,12 +620,21 @@ fn place_label(l: &Value) -> String {
     [part("city"), part("state")].into_iter().flatten().collect::<Vec<_>>().join(", ")
 }
 
-fn build_menu(app: &AppHandle, for_widget: bool) -> tauri::Result<Menu<Wry>> {
+/// Which right-click menu: the tray's, the desktop widget's, or the docked strip's.
+#[derive(Clone, Copy, PartialEq)]
+enum MenuFor {
+    Tray,
+    Widget,
+    Strip,
+}
+
+fn build_menu(app: &AppHandle, kind: MenuFor) -> tauri::Result<Menu<Wry>> {
+    let for_widget = kind == MenuFor::Widget;
     let data = settings_snapshot(app);
     let places = data["locations"].as_array().cloned().unwrap_or_default();
     let active = settings::active_zip(&data);
     let mut menu = MenuBuilder::new(app);
-    if !for_widget {
+    if kind == MenuFor::Tray {
         let title = settings::active_location(&data).map(|l| place_label(&l)).filter(|t| !t.is_empty()).unwrap_or_else(|| APP_NAME.into());
         menu = menu.item(&MenuItemBuilder::with_id("title", title).enabled(false).build(app)?).separator();
     }
@@ -652,9 +670,12 @@ fn build_menu(app: &AppHandle, for_widget: bool) -> tauri::Result<Menu<Wry>> {
         } else {
             menu.item(&check("show", "Show desktop widget", "showWidget")?)
         };
-        menu = menu
-            .item(&MenuItemBuilder::with_id("reset", "Reset widget and taskbar positions").build(app)?)
-            .item(&MenuItemBuilder::with_id("settings", "Settings").build(app)?);
+        /* the strip's own menu leaves out the position reset: where the strip sits is not
+           one right-click away. The tray keeps it. */
+        if kind == MenuFor::Tray {
+            menu = menu.item(&MenuItemBuilder::with_id("reset", "Reset widget and taskbar positions").build(app)?);
+        }
+        menu = menu.item(&MenuItemBuilder::with_id("settings", "Settings").build(app)?);
         if let Some(version) = app.state::<Updater>().is_ready() {
             menu = menu.item(&MenuItemBuilder::with_id("update", format!("Restart to update to {version}")).build(app)?);
         }
@@ -695,7 +716,7 @@ fn on_menu(app: &AppHandle, id: &str) {
 fn update_tray(app: &AppHandle) {
     let Some(tray) = app.tray_by_id("main") else { return };
     let _ = tray.set_tooltip(Some(tray_tooltip(app)));
-    if let Ok(menu) = build_menu(app, false) {
+    if let Ok(menu) = build_menu(app, MenuFor::Tray) {
         let _ = tray.set_menu(Some(menu));
     }
 }
@@ -717,7 +738,7 @@ fn apply_tray_image(app: &AppHandle) {
 fn create_tray(app: &AppHandle) -> tauri::Result<()> {
     let mut builder = TrayIconBuilder::with_id("main")
         .tooltip(APP_NAME)
-        .menu(&build_menu(app, false)?)
+        .menu(&build_menu(app, MenuFor::Tray)?)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| on_menu(app, event.id().as_ref()))
         .on_tray_icon_event(|tray, event| {
@@ -1484,7 +1505,9 @@ fn show_context_menu(app: AppHandle, window: WebviewWindow) {
     if window.label() != "widget" && window.label() != "pill" {
         return;
     }
-    if let Ok(menu) = build_menu(&app, true) {
+    /* the docked strip is part of the taskbar, so it gets the taskbar's menu, not the widget's */
+    let kind = if window.label() == "pill" && docked(&app) { MenuFor::Strip } else { MenuFor::Widget };
+    if let Ok(menu) = build_menu(&app, kind) {
         let _ = window.popup_menu(&menu);
     }
 }
@@ -1609,6 +1632,7 @@ fn main() {
                 battery_tried: Mutex::new(0),
                 battery_at: Mutex::new(0),
                 battery_age_sent: Mutex::new(-1),
+                started: std::time::Instant::now(),
                 battery_log: Mutex::new(Default::default()),
                 battery_tier: Mutex::new(Default::default()),
                 battery_warned: Mutex::new(None),

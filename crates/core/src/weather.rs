@@ -344,7 +344,9 @@ fn build_minutely(om: Option<&Value>, now: i64) -> Vec<Step> {
     let Some(times) = m.get("time").and_then(Value::as_array) else { return vec![] };
     let mut out: Vec<Step> = Vec::new();
     for (i, t) in times.iter().enumerate() {
-        let Some(ms) = stamp_ms(t, now) else { continue };
+        // Open-Meteo's 15-minute precipitation is the "preceding 15 minutes sum": the value
+        // stamped 4:00 fell from 3:45 to 4:00. A step here starts at its own time.
+        let Some(ms) = stamp_ms(t, now).map(|end| end - STEP_MS) else { continue };
         if ms + STEP_MS <= now || out.last().map_or(false, |l| ms <= l.ms) {
             continue;
         }
@@ -578,9 +580,16 @@ fn build_daily(nws: Option<&NwsData>, om: Option<&Value>, now: i64, offset: i32,
             } else if !(i == 0 && night_in_progress) {
                 d["low"] = round(&p["temperature"]);
                 d["nightText"] = json!(detail);
+                if !words.is_empty() {
+                    // The night's own picture, so "Night" in the 7-day list is not the day's.
+                    d["nightIcon"] = json!(icon_from_text(words));
+                }
                 if d["condition"].as_str().unwrap_or("").is_empty() && !words.is_empty() {
                     d["condition"] = json!(words);
                     d["icon"] = json!(icon_from_text(words));
+                    // The day's words and picture are the night's (in the evening, once the
+                    // daytime period has left the forecast): draw them as night, never a sun.
+                    d["dayPart"] = json!(false);
                 }
                 night_in_progress |= this_night;
             }
@@ -1461,7 +1470,10 @@ pub fn advance(state: &Value, now: i64) -> Option<Value> {
 /// strings written by earlier versions are understood). The Weather Service re-issues an alert
 /// under a new id whenever it updates it; a re-issue is only news when the event has a new
 /// name or has become more severe.
-pub fn alerts_to_announce(alerts: &[Value], seen: &[Value]) -> (Vec<Value>, Vec<Value>) {
+///
+/// At most `limit` are announced at once; any further news is left out of the record, so the
+/// next check announces it instead of losing it.
+pub fn alerts_to_announce(alerts: &[Value], seen: &[Value], limit: usize) -> (Vec<Value>, Vec<Value>) {
     let id_of = |s: &Value| s.as_str().or(s["id"].as_str()).map(String::from);
     let known = |id: &str| seen.iter().find(|s| id_of(s).as_deref() == Some(id));
     let mut news = Vec::new();
@@ -1471,6 +1483,9 @@ pub fn alerts_to_announce(alerts: &[Value], seen: &[Value]) -> (Vec<Value>, Vec<
         if known(id).is_none() {
             let mut earlier = a["replaces"].as_array().into_iter().flatten().filter_map(|r| known(r.as_str()?));
             if earlier.all(|e| e["event"].is_string() && (e["event"] != a["event"] || rank(&a["severity"], &SEVERITY) < rank(&e["severity"], &SEVERITY))) {
+                if news.len() >= limit {
+                    continue;
+                }
                 news.push(a.clone());
             }
         }

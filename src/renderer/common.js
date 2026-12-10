@@ -134,8 +134,9 @@
 
   /* Pointer handling for widget + pill: drag moves the window, a press without movement is a click.
      onClick(el) receives the element that was pressed. isLocked() -> true disables dragging.
-     Right-click asks main for the native context menu. */
-  function dragOrClick(root, onClick, isLocked) {
+     isDocked() -> true (the strip docked on the taskbar) never drags either, and a press that
+     wobbles a little on the way is still a click. Right-click asks main for the native context menu. */
+  function dragOrClick(root, onClick, isLocked, isDocked) {
     var st = null;
     root.addEventListener('contextmenu', function (e) {
       e.preventDefault();
@@ -143,12 +144,13 @@
     });
     root.addEventListener('pointerdown', function (e) {
       if (e.button !== 0) return;
-      st = { id: e.pointerId, x: e.screenX, y: e.screenY, lx: e.screenX, ly: e.screenY, drag: false, locked: !!(isLocked && isLocked()), target: e.target };
+      var docked = !!(isDocked && isDocked());
+      st = { id: e.pointerId, x: e.screenX, y: e.screenY, lx: e.screenX, ly: e.screenY, drag: false, locked: docked || !!(isLocked && isLocked()), slop: docked ? 16 : 4, target: e.target };
       try { root.setPointerCapture(e.pointerId); } catch (err) {}
     });
     root.addEventListener('pointermove', function (e) {
       if (!st || e.pointerId !== st.id) return;
-      if (st.locked) { if (Math.abs(e.screenX - st.x) > 4 || Math.abs(e.screenY - st.y) > 4) st.moved = true; return; }
+      if (st.locked) { if (Math.abs(e.screenX - st.x) > st.slop || Math.abs(e.screenY - st.y) > st.slop) st.moved = true; return; }
       if (!st.drag) {
         if (Math.abs(e.screenX - st.x) <= 4 && Math.abs(e.screenY - st.y) <= 4) return;
         st.drag = true;

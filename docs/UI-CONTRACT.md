@@ -144,6 +144,8 @@ type WeatherState = {
     high: number | null, low: number | null
     icon: IconKey, condition: string, precipProb: number | null
     dayText: string, nightText: string   // NWS detailed forecasts (may be "")
+    nightIcon?: IconKey                  // the night's own picture (NWS night period), drawn as night
+    dayPart?: false                      // icon and condition are the night's (evening): draw them as night
     sunrise: string | null, sunset: string | null
   }>
   alerts: Array<{                        // official NWS alerts, most severe first

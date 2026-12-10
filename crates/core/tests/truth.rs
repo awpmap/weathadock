@@ -282,6 +282,23 @@ fn the_evening_keeps_the_high_the_day_was_given() {
     assert!(s["nwsHigh"].is_null());
 }
 
+#[test]
+fn the_week_draws_the_night_as_night() {
+    // Afternoon: today is a day with its own night picture.
+    let s = state(Some(&nws(NOW)), Some(&open_meteo(NOW)), NOW);
+    assert_eq!((s["daily"][0]["icon"].as_str(), s["daily"][0]["nightIcon"].as_str()), (Some("clear"), Some("mostly-clear")));
+    assert!(s["daily"][0]["dayPart"].is_null(), "a day drawn as a day");
+    assert_eq!(s["daily"][1]["nightIcon"], json!(icon_from_text("Mostly Cloudy")));
+    // 7:07 PM: only tonight is left for today, so today is drawn as night (a moon, never a sun).
+    let evening = NOW + 5 * HOUR;
+    let mut later = nws(evening);
+    later.daily.remove(0);
+    later.daily[0] = period(hour_start(NOW) + 4 * HOUR, 12, false, 41, "Mostly Clear");
+    let s = state(Some(&later), Some(&open_meteo(evening)), evening);
+    assert_eq!((s["daily"][0]["condition"].as_str(), s["daily"][0]["dayPart"].as_bool()), (Some("Mostly Clear"), Some(false)));
+    assert!(s["daily"][1]["dayPart"].is_null());
+}
+
 // ---------------------------------------------------------------- following the clock
 
 #[test]
@@ -402,35 +419,47 @@ fn an_alert_is_announced_once_however_often_it_is_reissued() {
     let ids = |list: &[Value]| list.iter().map(|a| a["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
 
     let first = [a("w1", "Winter Storm Watch", "Moderate", json!([]))];
-    let (news, seen) = alerts_to_announce(&first, &[]);
+    let (news, seen) = alerts_to_announce(&first, &[], usize::MAX);
     assert_eq!(ids(&news), ["w1"]);
     assert_eq!(seen, [json!({ "id": "w1", "event": "Winter Storm Watch", "severity": "Moderate" })]);
-    assert!(alerts_to_announce(&first, &seen).0.is_empty(), "the same alert again");
+    assert!(alerts_to_announce(&first, &seen, usize::MAX).0.is_empty(), "the same alert again");
 
     // Re-issued under a new id with nothing new to say.
-    let (news, seen) = alerts_to_announce(&[a("w2", "Winter Storm Watch", "Moderate", json!(["w1"]))], &seen);
+    let (news, seen) = alerts_to_announce(&[a("w2", "Winter Storm Watch", "Moderate", json!(["w1"]))], &seen, usize::MAX);
     assert!(news.is_empty());
     assert_eq!(ids(&seen), ["w2", "w1"]);
     // Upgraded to a warning: news. More severe under the same name: news.
-    let (news, seen) = alerts_to_announce(&[a("w3", "Winter Storm Warning", "Moderate", json!(["w1", "w2"]))], &seen);
+    let (news, seen) = alerts_to_announce(&[a("w3", "Winter Storm Warning", "Moderate", json!(["w1", "w2"]))], &seen, usize::MAX);
     assert_eq!(ids(&news), ["w3"]);
-    let (news, seen) = alerts_to_announce(&[a("w4", "Winter Storm Warning", "Severe", json!(["w1", "w2", "w3"]))], &seen);
+    let (news, seen) = alerts_to_announce(&[a("w4", "Winter Storm Warning", "Severe", json!(["w1", "w2", "w3"]))], &seen, usize::MAX);
     assert_eq!(ids(&news), ["w4"]);
     // Downgraded: not worth a notification.
-    let (news, seen) = alerts_to_announce(&[a("w5", "Winter Storm Warning", "Moderate", json!(["w4"]))], &seen);
+    let (news, seen) = alerts_to_announce(&[a("w5", "Winter Storm Warning", "Moderate", json!(["w4"]))], &seen, usize::MAX);
     assert!(news.is_empty());
     // An unrelated alert is always news, and another place's alerts are not forgotten meanwhile.
-    let (news, seen) = alerts_to_announce(&[a("f1", "Flood Warning", "Severe", json!([]))], &seen);
+    let (news, seen) = alerts_to_announce(&[a("f1", "Flood Warning", "Severe", json!([]))], &seen, usize::MAX);
     assert_eq!(ids(&news), ["f1"]);
-    assert!(alerts_to_announce(&[a("w5", "Winter Storm Warning", "Moderate", json!(["w4"]))], &seen).0.is_empty());
+    assert!(alerts_to_announce(&[a("w5", "Winter Storm Warning", "Moderate", json!(["w4"]))], &seen, usize::MAX).0.is_empty());
 
     // Records written by earlier versions were plain ids.
     let old = [json!("w1")];
-    assert!(alerts_to_announce(&first, &old).0.is_empty());
-    assert!(alerts_to_announce(&[a("w2", "Winter Storm Watch", "Moderate", json!(["w1"]))], &old).0.is_empty());
+    assert!(alerts_to_announce(&first, &old, usize::MAX).0.is_empty());
+    assert!(alerts_to_announce(&[a("w2", "Winter Storm Watch", "Moderate", json!(["w1"]))], &old, usize::MAX).0.is_empty());
     // The record does not grow for ever.
     let many: Vec<Value> = (0..200).map(|i| json!({ "id": format!("x{i}"), "event": "E", "severity": "Minor" })).collect();
-    assert_eq!(alerts_to_announce(&first, &many).1.len(), 80);
+    assert_eq!(alerts_to_announce(&first, &many, usize::MAX).1.len(), 80);
+}
+
+#[test]
+fn alerts_beyond_the_notification_limit_wait_for_the_next_check() {
+    let five: Vec<Value> = (1..=5).map(|i| json!({ "id": format!("a{i}"), "event": format!("Alert {i}"), "severity": "Moderate", "replaces": [] })).collect();
+    let ids = |list: &[Value]| list.iter().map(|a| a["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let (news, seen) = alerts_to_announce(&five, &[], 3);
+    assert_eq!(ids(&news), ["a1", "a2", "a3"]);
+    assert_eq!(ids(&seen), ["a1", "a2", "a3"], "the two not announced are not marked as announced");
+    let (news, seen) = alerts_to_announce(&five, &seen, 3);
+    assert_eq!(ids(&news), ["a4", "a5"]);
+    assert!(alerts_to_announce(&five, &seen, 3).0.is_empty());
 }
 
 #[test]
@@ -777,14 +806,14 @@ fn nothing_the_services_send_can_crash_the_merge() {
                 if let Some(s) = build_state(&place(), Some(&n), om, None, NOW, &Value::Null) {
                     let _ = advance(&s, NOW + 7 * HOUR);
                     let list = s["alerts"].as_array().unwrap();
-                    let _ = alerts_to_announce(list, &junk);
+                    let _ = alerts_to_announce(list, &junk, usize::MAX);
                     for a in list {
                         let _ = alert_notice(a, "Chicago, IL", NOW, -21600);
                     }
                 }
             }
         }
-        let _ = (alert_notice(j, "", NOW, i32::MAX), alerts_to_announce(&junk, &junk), advance(j, NOW), icon_from_text(j.as_str().unwrap_or("")));
+        let _ = (alert_notice(j, "", NOW, i32::MAX), alerts_to_announce(&junk, &junk, usize::MAX), advance(j, NOW), icon_from_text(j.as_str().unwrap_or("")));
         // The station list and the station's report, whole and field by field.
         let station = midway();
         let lists = [j.clone(), json!({ "features": j }), json!({ "features": [j, { "properties": j, "geometry": j },

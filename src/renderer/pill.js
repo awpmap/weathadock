@@ -31,24 +31,28 @@
   function render() {
     var s = state;
     if (!s) return;
-    var html, cls = dock ? 'pill is-dock' : 'pill';
+    var html, asOf = '', cls = dock ? 'pill is-dock' : 'pill';
     if (!s.current) {
       html = s.status === 'error'
         ? '<span class="p-muted">' + I.gl('offline') + '<span>Weather unavailable</span></span>'
         : '<span class="p-muted">' + I.gl('refresh', 'spin') + '<span>Loading…</span></span>';
     } else {
       var c = s.current, t = s.today || {}, tz = s.location && s.location.timeZone;
+      /* old data (the last refresh failed) says how old it is, so it is never read as current */
+      asOf = dock && s.stale && s.updatedAt ? 'As of ' + U.when(s.updatedAt, tz, new Date(U.now(s)).toISOString()) : '';
+      if (asOf) cls += ' is-stale';
       html = I.wx(c.icon, c.isDay) + '<span class="p-temp">' + U.deg(c.temp) + '</span>';
       if (dock) {
         /* docked on the taskbar: room for the conditions in words and the next few hours */
         var top = opt.condition ? esc(c.condition || '') : '';
         var hl = opt.highLow && (t.high != null || t.low != null) ? 'H ' + U.deg(t.high) + ' \u00b7 L ' + U.deg(t.low) : '';
+        if (asOf && (top || hl)) hl = esc(asOf);
         /* one line when only one of the two is on, so nothing floats off the center line */
         if (top && hl) html += '<span class="d-tx"><b>' + top + '</b><span>' + hl + '</span></span>';
         else if (top || hl) html += '<span class="d-tx"><b>' + (top || hl) + '</b></span>';
       } else if (t.high != null || t.low != null) html += '<span class="p-hl" title="High / low"><b>' + U.deg(t.high) + '</b><i>/</i><span>' + U.deg(t.low) + '</span></span>';
       var a = s.alerts && s.alerts[0];
-      var hint = dock && !opt.hint ? '' : U.shortHint(s.nextPrecip, tz);
+      var hint = dock && (!opt.hint || asOf) ? '' : U.shortHint(s.nextPrecip, tz);
       if (a) {
         cls += ' has-alert sev-' + U.sev(a);
         html += alertBadge(a);
@@ -64,8 +68,12 @@
           '<span class="d-tx"><b>' + esc(batt.label) + '</b><span>' + (batt.stale ? batt.age : batt.charging ? 'Charging' : 'Mouse') + '</span></span></span>';
       }
     }
-    var sig = cls + html;
-    if (sig !== last) { last = sig; root.className = cls; root.innerHTML = html; }
+    var tip = asOf && !(opt.condition || opt.highLow) ? asOf : '';
+    var sig = cls + tip + html;
+    if (sig !== last) {
+      last = sig; root.className = cls; root.innerHTML = html;
+      if (tip) root.title = tip; else root.removeAttribute('title');
+    }
     fit();
     reportSize();
   }
@@ -101,7 +109,7 @@
   U.dragOrClick(root, function (target) {
     var el = target.closest && target.closest('[data-open]');
     window.sky.openDetail(el ? el.dataset.open : 'overview');
-  });
+  }, null, function () { return dock; });
 
   U.ready().then(function (sky) {
     var glass = document.documentElement.dataset.glass;

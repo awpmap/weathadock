@@ -96,6 +96,15 @@ impl Tier {
             Tier::Good => "Good",
         }
     }
+
+    /// The word shown while the mouse is or is not on its charger: "Charge now" would be an
+    /// order already obeyed, so a charging mouse in the lowest band reads "Low".
+    pub fn label_when(self, charging: bool) -> &'static str {
+        match self {
+            Tier::Urgent if charging => "Low",
+            t => t.label(),
+        }
+    }
 }
 
 /// Lowest percentage of Low, Mid and Good; below the first is Urgent.
@@ -201,6 +210,15 @@ mod tests {
         assert_eq!(s.push(60, false), (60, false));
         assert_eq!(s.push(1, true), (60, false));
         assert_eq!(s.push(60, false), (60, false));
+    }
+
+    #[test]
+    fn charge_now_is_not_shown_while_charging() {
+        use super::Tier;
+        assert_eq!(Tier::Urgent.label_when(false), "Charge now");
+        assert_eq!(Tier::Urgent.label_when(true), "Low");
+        assert_eq!(Tier::Low.label_when(true), "Low");
+        assert_eq!(Tier::Good.label_when(true), "Good");
     }
 
     #[test]

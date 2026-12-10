@@ -22,6 +22,16 @@
   function nowMs() { return U.now(state); }
   function hasData() { return !!(state && state.current); }
 
+  /* A page is only rebuilt when what it shows has changed: the alerts check every two minutes
+     re-sends the state, and rebuilding an unchanged page would drop the chart's hover, the
+     keyboard focus and any selected text, and restart the icon's animation. */
+  function put(el, html) {
+    if (el._html === html) return false;
+    el._html = html; el.innerHTML = html;
+    if (!el.hidden) hideTip();
+    return true;
+  }
+
   /* ---------- navigation ---------- */
   function go(sec, focus) {
     if (SECTIONS.indexOf(sec) < 0) sec = 'overview';
@@ -255,7 +265,7 @@
     }
     html += '<div class="ov-hero"><div><div class="ov-temp">' + (c.temp == null ? '–' : U.whole(c.temp) + '<sup>°</sup>') + '</div>' +
       '<div class="ov-cond">' + esc(c.condition || '') + '</div>' +
-      '<div class="ov-meta"><span>High <b>' + U.deg(t.high) + '</b></span><span>Low <b>' + U.deg(t.low) + '</b></span>' + (c.feelsLike != null ? '<i></i><span>Feels like <b>' + U.deg(c.feelsLike) + '</b></span>' : '') + '</div>' +
+      '<div class="ov-meta"><span>High <b>' + U.deg(t.high) + '</b></span><span>Low <b>' + U.deg(t.low) + '</b></span></div>' +
       measuredLine(c, zone) + '</div>' +
       '<div class="ov-icon">' + I.wx(c.icon, c.isDay, { animated: true }) + '</div>' +
       (t.summary ? '<p class="ov-sum">' + esc(t.summary) + '</p>' : '') + '</div>';
@@ -285,10 +295,10 @@
     if (ds.length) {
       html += '<div class="card card-pad stack is-link" data-go="daily" style="cursor:pointer"><div class="card-h"><span>' + I.gl('calendar') + 'This week</span><span class="link">7-day forecast' + I.gl('chevron-right') + '</span></div><div class="strip">' +
         ds.map(function (d) {
-          return '<div class="week-d"><span class="week-n">' + esc(d.name) + '</span>' + I.wx(d.icon, true) + '<span class="week-hl">' + U.deg(d.high) + '<span>' + U.deg(d.low) + '</span></span><span class="strip-p">' + (d.precipProb >= 20 ? d.precipProb + '%' : '') + '</span></div>';
+          return '<div class="week-d"><span class="week-n">' + esc(d.name) + '</span>' + I.wx(d.icon, d.dayPart !== false) + '<span class="week-hl">' + U.deg(d.high) + '<span>' + U.deg(d.low) + '</span></span><span class="strip-p">' + (d.precipProb >= 20 ? d.precipProb + '%' : '') + '</span></div>';
         }).join('') + '</div></div>';
     }
-    $('sec-overview').innerHTML = html;
+    put($('sec-overview'), html);
   }
 
   /* ---------- hourly ---------- */
@@ -443,7 +453,7 @@
 
   function renderHourly() {
     var s = state, zone = tz(), hs = (s.hourly || []).slice(0, 48);
-    if (!hs.length) { $('sec-hourly').innerHTML = '<div class="empty"><span class="empty-ic is-muted">' + I.gl('clock') + '</span><h2>No hourly forecast</h2><p>Hourly data isn’t available right now.</p></div>'; return; }
+    if (!hs.length) { put($('sec-hourly'), '<div class="empty"><span class="empty-ic is-muted">' + I.gl('clock') + '</span><h2>No hourly forecast</h2><p>Hourly data isn’t available right now.</p></div>'); return; }
     var html = '<h1 class="page-title">Next ' + hs.length + ' hours</h1><p class="page-sub">' + esc((s.nextPrecip && s.nextPrecip.headline) || '') + '</p>' +
       '<div class="card chart-card"><div class="card-h"><span>Temperature</span><span class="chart-hint">Hover or use ← → for details</span></div>' +
       '<div class="chart" id="chart" tabindex="0" aria-label="Hourly chart. Use the left and right arrow keys to step through hours."></div></div>';
@@ -464,7 +474,7 @@
         '<span class="hr-n r">' + (h.windSpeed == null ? '–' : h.windSpeed + ' mph ' + esc(h.windDir || '')) + '</span><span class="hr-n r">' + U.num(h.humidity, '%') + '</span></div>';
     });
     html += '</div>';
-    $('sec-hourly').innerHTML = html;
+    if (!put($('sec-hourly'), html)) return;
     drawChart();
 
     var el = $('chart');
@@ -494,7 +504,7 @@
   /* ---------- 7-day ---------- */
   function renderDaily() {
     var s = state, ds = s.daily || [], zone = tz();
-    if (!ds.length) { $('sec-daily').innerHTML = '<div class="empty"><span class="empty-ic is-muted">' + I.gl('calendar') + '</span><h2>No daily forecast</h2><p>The 7-day forecast isn’t available right now.</p></div>'; return; }
+    if (!ds.length) { put($('sec-daily'), '<div class="empty"><span class="empty-ic is-muted">' + I.gl('calendar') + '</span><h2>No daily forecast</h2><p>The 7-day forecast isn’t available right now.</p></div>'); return; }
     if (!openDays) openDays = new Set([ds[0].date]);
     var rg = weekRange(ds, s.current && s.current.temp);
     var html = '<h1 class="page-title">7-day forecast</h1><p class="page-sub">National Weather Service forecast for ' + esc(s.location ? s.location.city + ', ' + s.location.state : 'your area') + '. Select a day for the full text.</p><div class="card dy">';
@@ -503,7 +513,7 @@
       var both = d.dayText && d.nightText;
       html += '<div class="dy-item' + (open ? ' is-open' : '') + '"><button class="dy-row" aria-expanded="' + open + '" data-day="' + esc(d.date) + '">' +
         '<span class="dy-n"><b>' + esc(i === 0 ? 'Today' : U.dateWeekdayLong(d.date) || d.name) + '</b><small>' + esc(U.dateLabel(d.date)) + '</small></span>' +
-        I.wx(d.icon, true) + '<span class="dy-c">' + esc(d.condition) + '</span>' +
+        I.wx(d.icon, d.dayPart !== false) + '<span class="dy-c">' + esc(d.condition) + '</span>' +
         '<span class="dy-p">' + (d.precipProb != null && d.precipProb >= 10 ? I.gl('drop') + d.precipProb + '%' : '') + '</span>' +
         '<span class="dy-lo">' + U.deg(d.low) + '</span>' + rangeBar(d, rg[0], rg[1], i === 0 && s.current ? s.current.temp : null) + '<span class="dy-hi">' + U.deg(d.high) + '</span>' +
         '<span class="dy-chev">' + I.gl('chevron-down') + '</span></button>' +
@@ -511,13 +521,13 @@
         (d.dayText || d.nightText
           ? '<div class="dy-text' + (both ? '' : ' is-single') + '">' +
             (d.dayText ? '<div class="dy-part"><h3>' + I.wx(d.icon, true) + 'Day</h3><p>' + esc(d.dayText) + '</p></div>' : '') +
-            (d.nightText ? '<div class="dy-part"><h3>' + I.wx(/clear|partly/.test(d.icon) ? d.icon : 'clear', false) + 'Night</h3><p>' + esc(d.nightText) + '</p></div>' : '') + '</div>'
+            (d.nightText ? '<div class="dy-part"><h3>' + I.wx(d.nightIcon || d.icon, false) + 'Night</h3><p>' + esc(d.nightText) + '</p></div>' : '') + '</div>'
           : '<div class="dy-text is-single"><div class="dy-part"><p style="color:var(--t3)">No detailed forecast text for this day yet.</p></div></div>') +
         (d.sunrise || d.sunset ? '<div class="dy-sun">' + (d.sunrise ? '<span>' + I.gl('sunrise') + 'Sunrise <b>' + esc(U.time(d.sunrise, zone)) + '</b></span>' : '') + (d.sunset ? '<span>' + I.gl('sunset') + 'Sunset <b>' + esc(U.time(d.sunset, zone)) + '</b></span>' : '') + '</div>' : '') +
         '</div></div></div>';
     });
     html += '</div>';
-    $('sec-daily').innerHTML = html;
+    put($('sec-daily'), html);
   }
   $('sec-daily').addEventListener('click', function (e) {
     var row = e.target.closest('.dy-row');
@@ -535,11 +545,11 @@
     /* "no alerts" is only said when the Weather Service was actually asked a moment ago */
     var unchecked = !!(s.sources && s.sources.alerts === false);
     if (!al.length) {
-      $('sec-alerts').innerHTML = '<h1 class="page-title">Alerts</h1>' + (unchecked
+      put($('sec-alerts'), '<h1 class="page-title">Alerts</h1>' + (unchecked
         ? '<div class="empty"><span class="empty-ic is-muted">' + I.gl('offline') + '</span><h2>Alerts couldn’t be checked</h2>' +
           '<p>The National Weather Service hasn’t answered, so there may be alerts for ' + where + ' that aren’t shown here. WeathaDock checks again every two minutes.</p></div>'
         : '<div class="empty"><span class="empty-ic">' + I.gl('check-circle') + '</span><h2>No active alerts</h2>' +
-          '<p>The National Weather Service has no watches, warnings or advisories in effect for ' + where + '.</p></div>');
+          '<p>The National Weather Service has no watches, warnings or advisories in effect for ' + where + '.</p></div>'));
       return;
     }
     var now = new Date(nowMs()).toISOString();
@@ -552,14 +562,13 @@
         (a.amount ? '<span class="chip">Expected <b>' + esc(a.amount) + '</b></span>' : '') +
         (a.urgency ? '<span class="chip">Urgency <b>' + esc(a.urgency) + '</b></span>' : '') +
         (a.certainty ? '<span class="chip">Certainty <b>' + esc(a.certainty) + '</b></span>' : '') +
-        (a.onset ? '<span class="chip">Began <b>' + esc(U.when(a.onset, zone, now)) + '</b></span>' : '') +
         (a.expires && a.expires !== a.ends ? '<span class="chip">Message expires <b>' + esc(U.when(a.expires, zone, now)) + '</b></span>' : '') + '</div>' +
         (a.headline ? '<p class="al-headline">' + esc(a.headline) + '</p>' : '') +
         (a.instruction ? '<div class="al-do"><h3>What to do</h3><p>' + esc(a.instruction) + '</p></div>' : '') +
         (a.description ? '<div class="al-body">' + esc(a.description) + '</div>' : '') +
         '<div class="al-foot">' + (a.areaDesc ? '<b>Area</b> ' + esc(a.areaDesc) + '<br>' : '') + (a.sender ? '<b>Issued by</b> ' + esc(a.sender) : '') + '</div></article>';
     });
-    $('sec-alerts').innerHTML = html;
+    put($('sec-alerts'), html);
   }
 
   /* ---------- settings ---------- */
@@ -740,7 +749,7 @@
     if (current === 'widget') { window.WDCustomize.update(state, settings); return; }
     if (current === 'settings') return;
     var el = $('sec-' + current);
-    if (!hasData()) { el.innerHTML = placeholder(); return; }
+    if (!hasData()) { put(el, placeholder()); return; }
     if (current === 'overview') renderOverview();
     else if (current === 'hourly') renderHourly();
     else if (current === 'daily') renderDaily();
@@ -757,14 +766,14 @@
   });
 
   U.ready().then(function (sky) {
-    sky.onState(function (s) { state = s; hideTip(); renderSection(); });
+    sky.onState(function (s) { state = s; renderSection(); });
     sky.onSettings(function (s) { settings = s; applySettings(); });
     $('battery-copy').addEventListener('click', function () {
       var link = this;
       sky.getBatteryLog().then(function (text) { return navigator.clipboard.writeText(text); }).then(function () {
         link.textContent = 'Copied';
         setTimeout(function () { link.textContent = 'Copy details'; }, 1800);
-      }, function () { link.textContent = 'Could not copy'; });
+      }, function () { link.textContent = 'Couldn\u2019t copy'; });
     });
     if (sky.onBattery) { var power = function (b) { battery = b && b.tier ? b : null; applySettings(); }; sky.onBattery(power); sky.getBattery().then(power); }
     sky.onNavigate(function (sec) { go(sec); });

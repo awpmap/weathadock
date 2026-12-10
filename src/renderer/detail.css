@@ -104,7 +104,6 @@ button.card:hover, .card.is-link:hover { background: var(--fill-2); }
 .ov-cond { font-size: 22px; font-weight: 600; margin-top: 8px; }
 .ov-meta { display: flex; align-items: center; gap: 16px; margin-top: 6px; font-size: 14px; color: var(--t2); }
 .ov-meta b { color: var(--t1); font-weight: 600; }
-.ov-meta i { width: 1px; height: 13px; background: var(--line-strong); }
 .ov-hero > div:first-child { min-width: 0; }
 .ov-src { margin-top: 7px; font-size: 12px; color: var(--t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ov-sum { grid-column: 1 / -1; margin-top: 14px; font-size: 13.5px; line-height: 1.55; color: var(--t2); max-width: 640px; user-select: text; cursor: text; }

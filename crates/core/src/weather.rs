@@ -344,7 +344,9 @@ fn build_minutely(om: Option<&Value>, now: i64) -> Vec<Step> {
     let Some(times) = m.get("time").and_then(Value::as_array) else { return vec![] };
     let mut out: Vec<Step> = Vec::new();
     for (i, t) in times.iter().enumerate() {
-        let Some(ms) = stamp_ms(t, now) else { continue };
+        // Open-Meteo's 15-minute precipitation is the "preceding 15 minutes sum": the value
+        // stamped 4:00 fell from 3:45 to 4:00. A step here starts at its own time.
+        let Some(ms) = stamp_ms(t, now).map(|end| end - STEP_MS) else { continue };
         if ms + STEP_MS <= now || out.last().map_or(false, |l| ms <= l.ms) {
             continue;
         }

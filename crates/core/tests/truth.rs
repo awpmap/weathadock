@@ -218,7 +218,17 @@ fn a_lone_trace_of_rain_is_not_announced() {
     assert_eq!(state(Some(&n), Some(&o), NOW)["nextPrecip"]["kind"], "rain");
     o["minutely_15"]["precipitation"][6] = json!(0.0);
     o["minutely_15"]["precipitation"][5] = json!(0.04);
-    assert_eq!(state(Some(&n), Some(&o), NOW)["nextPrecip"]["headline"], "Rain around 3:15 PM");
+    assert_eq!(state(Some(&n), Some(&o), NOW)["nextPrecip"]["headline"], "Rain starting in 53 min");
+}
+
+#[test]
+fn rain_is_timed_by_the_quarter_hour_it_fell_in() {
+    // Open-Meteo stamps each 15-minute amount at the end of the quarter hour it fell in.
+    let (n, mut o) = (nws(NOW), open_meteo(NOW));
+    o["minutely_15"]["precipitation"][4] = json!(0.04); // stamped 3:00 PM: rain from 2:45 to 3:00
+    let s = state(Some(&n), Some(&o), NOW);
+    assert_eq!(s["nextPrecip"]["startsAt"], "2026-11-18T20:45:00.000Z");
+    assert_eq!(s["nextPrecip"]["endsAt"], "2026-11-18T21:00:00.000Z");
 }
 
 #[test]
@@ -319,15 +329,15 @@ fn the_display_follows_the_clock_without_new_data() {
     for i in 0..48 {
         n.hourly[i]["temperature"] = json!(54 - i as i64);
     }
-    o["minutely_15"]["precipitation"][14] = json!(0.05); // rain from 5:30 PM
+    o["minutely_15"]["precipitation"][14] = json!(0.05); // stamped 5:30, so rain from 5:15 PM
     o["minutely_15"]["precipitation"][15] = json!(0.05);
     let built = state(Some(&n), Some(&o), NOW);
-    assert_eq!(built["nextPrecip"]["headline"], "Rain around 5:30 PM");
+    assert_eq!(built["nextPrecip"]["headline"], "Rain around 5:15 PM");
 
     // 40 minutes on: the 2 PM hour is still the present one and the reading still stands.
     let s = advance(&built, NOW + 40 * 60_000).expect("the countdown moved");
     assert_eq!((s["hourly"][0]["time"].as_str(), s["current"]["temp"].as_i64()), (Some("2026-11-18T20:00:00.000Z"), Some(55)));
-    assert_eq!(s["nextPrecip"]["headline"], "Rain around 5:30 PM");
+    assert_eq!(s["nextPrecip"]["headline"], "Rain around 5:15 PM");
     assert_now_row_matches(&s);
 
     // 3 hours on: 5:07 PM. Passed hours are gone, "Now" is the 5 PM forecast, the sun is down.
@@ -338,7 +348,7 @@ fn the_display_follows_the_clock_without_new_data() {
     assert!(s["current"]["uvIndex"].is_null() && s["current"]["pressure"].is_null(), "old readings are not passed off as current");
     assert_now_row_matches(&s);
     assert_eq!(s["hourly"].as_array().unwrap().len(), 45);
-    assert_eq!(s["nextPrecip"]["headline"], "Rain starting in 23 min");
+    assert_eq!(s["nextPrecip"]["headline"], "Rain starting in 8 min");
     assert!(s["minutely"].as_array().unwrap().iter().all(|m| m["time"].as_str().unwrap() >= "2026-11-18T23:00:00.000Z"));
     assert_eq!(s["alerts"].as_array().unwrap().len(), 1, "the advisory that ended at 4:07 PM is gone");
     assert_eq!(s["alerts"][0]["id"], "long");

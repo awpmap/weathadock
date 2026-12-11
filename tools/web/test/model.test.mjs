@@ -14,7 +14,7 @@ function setup(opts = {}) {
   const clock = opts.clock || fakeClock(both.now);
   const store = opts.store || memoryStore();
   const io = { now: clock.now, sleep: clock.sleep, load: store.load, save: store.save, get: w.get };
-  const m = WD.Model({ store, io, transient: opts.transient || null });
+  const m = WD.Model({ store, io });
   const states = [];
   m.on("state", (s) => states.push(plain(s)));
   return { WD, m, w, clock, store, fail, states };
@@ -129,14 +129,6 @@ test("places: twelve at most, the last one stays, removing the shown one shows a
   t.store.save("places", saved);
   const full = setup({ store: t.store, clock: t.clock });
   assert.match(plain(await full.m.addLocation("62701")).error, /up to 12 places/);
-});
-
-test("a place opened from a widget is shown and never saved", async () => {
-  const t = setup({ transient: { zip: "60601", city: "Chicago", state: "IL", lat: 41.8858, lon: -87.6181 } });
-  t.m.start(); await flush(t.clock, 2000);
-  assert.equal(plain(t.m.state()).status, "ok");
-  assert.equal(t.store.map.size === 0 || [...t.store.map.keys()].every((k) => k === "net"), true, [...t.store.map.keys()].join());
-  t.m.stop();
 });
 
 test("switching places shows the kept forecast first and fetches only if it is old", async () => {

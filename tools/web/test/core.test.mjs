@@ -131,7 +131,7 @@ test("garbage in: an error or a value, never a crash", () => {
   assert.match(WD.core.raw("{not json"), /bad request/);
 });
 
-test("fast enough for a widget", () => {
+test("fast enough to redraw every 20 seconds", () => {
   const c = cases[0];
   const t0 = performance.now();
   for (let i = 0; i < 20; i++) WD.core.call("build_state", { loc: c.loc, nws: c.nws, om: c.om, reading: null, now: c.now, previous: null });

@@ -1,4 +1,4 @@
-// Shared test helpers: load the built core the way Scriptable runs it (no TextEncoder,
+// Shared test helpers: load the built core in a bare context (no TextEncoder,
 // TextDecoder, timers or fetch), and the recorded service responses of crates/core's tests.
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -10,13 +10,13 @@ export const DIST = join(ROOT, "dist");
 export const FX = join(ROOT, "crates", "core", "tests", "fixtures");
 export const fixture = (name) => JSON.parse(readFileSync(join(FX, name), "utf8"));
 
-/** A bare JavaScript context like Scriptable's: only what the language itself has, plus Intl. */
+/** A bare JavaScript context: only what the language itself has, plus Intl. */
 export function bareContext(extra = {}) {
   const ctx = vm.createContext({ Intl, console, ...extra });
   vm.runInContext("globalThis.globalThis = globalThis;", ctx);
   return ctx;
 }
-/** Loads web scripts into one context, in order (as index.html or the widget bundle does). */
+/** Loads web scripts into one context, in order (as index.html does). */
 export function load(ctx, files) {
   for (const f of files) vm.runInContext(readFileSync(f, "utf8"), ctx, { filename: f });
   return vm.runInContext("globalThis.WD", ctx);

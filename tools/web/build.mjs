@@ -1,9 +1,8 @@
-// Builds the iPhone web app and the Scriptable widget into dist/ (git-ignored):
+// Builds the iPhone web app into dist/ (git-ignored):
 //   dist/web/            the site GitHub Pages serves at /weathadock/
-//   dist/web/widget/     the widget code the Scriptable loader downloads, plus manifest.json
 //   dist/core.cjs        the core alone, for the Node tests
 // Steps: crates/web -> wasm (cargo, profile "web") -> wasm-opt lowering -> wasm2js -> a classic script
-// that needs neither WebAssembly nor TextEncoder (Scriptable's JavaScriptCore has neither).
+// that needs neither WebAssembly nor TextEncoder, so it starts the same on every iPhone.
 // Every asset gets its content hash in its name, so a Home Screen app never mixes two builds.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -30,13 +29,13 @@ function buildCore() {
   mkdirSync(tmp, { recursive: true });
   const features = ["--enable-bulk-memory", "--enable-nontrapping-float-to-int", "--enable-sign-ext", "--enable-mutable-globals", "--enable-multivalue", "--enable-reference-types"];
   // Lower what wasm2js cannot translate; keep every exported function out of the others (smaller
-  // functions compile with less memory in a JIT-less engine: the widget has about 30 MB).
+  // functions compile with less memory, which matters in Lockdown Mode, where Safari has no JIT).
   run(join(BIN, "wasm-opt"), [...features, "--llvm-memory-copy-fill-lowering", "--llvm-nontrapping-fptoint-lowering", "--signext-lowering",
     "--one-caller-inline-max-function-size=0", "-Oz", wasm, "-o", join(tmp, "low.wasm")]);
   run(join(BIN, "wasm2js"), ["--enable-bulk-memory", "--enable-mutable-globals", "-Oz", join(tmp, "low.wasm"), "-o", join(tmp, "core.mjs")]);
   let body = readFileSync(join(tmp, "core.mjs"), "utf8");
-  // ES module -> a function body that returns the exports (works as a classic script, in Scriptable
-  // through new Function, and in Node).
+  // ES module -> a function body that returns the exports (works as a classic script in the page
+  // and in Node).
   const exportsSeen = [];
   body = body.replace(/^export var (\w+) = retasmFunc\.(\w+);$/gm, (_, a) => { exportsSeen.push(a); return ""; });
   if (!["memory", "alloc", "call", "out_ptr"].every((n) => exportsSeen.includes(n))) throw new Error("wasm2js exports changed: " + exportsSeen);
@@ -79,13 +78,9 @@ async function main() {
   };
   for (const f of listFiles(web)) {
     const rel = relative(web, f).replaceAll("\\", "/");
-    if (rel === "js/core-shell.js" || rel.startsWith("widget/")) continue;
+    if (rel === "js/core-shell.js") continue;
     shared[rel] = readFileSync(f, rel.endsWith(".png") ? null : "utf8");
   }
-  const loaderSrc = readFileSync(join(web, "widget", "WeathaDock.js"), "utf8");
-  if (!loaderSrc.includes('"@ZIP@"') || !loaderSrc.includes('"@SITE@"')) throw new Error("loader placeholders missing");
-  shared["js/widget-file.js"] = shared["js/widget-file.js"].replace('/*@LOADER@*/""', () => JSON.stringify(loaderSrc));
-  if (shared["js/widget-file.js"].includes("@LOADER@")) throw new Error("loader not embedded");
   // Hash every asset except the entry points whose names must stay put.
   const FIXED = new Set(["index.html", "sw.js", "manifest.webmanifest"]);
   const names = {};
@@ -112,17 +107,9 @@ async function main() {
   writeFileSync(join(out, "version.json"), JSON.stringify({ build }) + "\n");
   writeFileSync(join(out, ".nojekyll"), "");
 
-  // ---- the Scriptable widget: one file with everything it needs
-  const wsrc = join(web, "widget");
-  const parts = [core, shared["js/fmt.js"], shared["js/net.js"], await minify(readFileSync(join(wsrc, "widget.js"), "utf8"), "widget")];
-  const widgetCode = "/*WD-WIDGET*/\n" + parts.join("\n;\n") + "\n;return globalThis.WD.widget;\n/*WD-WIDGET-END*/\n";
-  const wname = `widget.${hash(widgetCode)}.js`;
-  mkdirSync(join(out, "widget"), { recursive: true });
-  writeFileSync(join(out, "widget", wname), widgetCode);
-  writeFileSync(join(out, "widget", "manifest.json"), JSON.stringify({ build, file: wname, size: Buffer.byteLength(widgetCode), sha: createHash("sha256").update(widgetCode).digest("hex") }) + "\n");
   rmSync(join(DIST, "tmp"), { recursive: true, force: true });
   const kb = (p) => (statSync(p).size / 1024).toFixed(0) + " KB";
-  console.log(`build ${build}: core ${kb(join(DIST, "core.cjs"))}, widget ${kb(join(out, "widget", wname))}`);
+  console.log(`build ${build}: core ${kb(join(DIST, "core.cjs"))}`);
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

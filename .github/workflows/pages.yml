@@ -1,5 +1,5 @@
 name: iPhone app
-# Builds and tests the iPhone web app and its Scriptable widgets (web/, built from the same Rust
+# Builds and tests the iPhone web app (web/, built from the same Rust
 # core as the Windows app), then publishes them to GitHub Pages from main. Separate from the
 # Windows build: nothing here creates a release or touches the Windows update channel.
 on:
@@ -55,12 +55,12 @@ jobs:
         run: |
           npm ci --ignore-scripts
           npx playwright install --with-deps chromium webkit
-      - name: Build (the core as plain JavaScript, the site, the widget)
+      - name: Build (the core as plain JavaScript, and the site)
         working-directory: tools/web
         run: node build.mjs
-      - name: Core, network, app logic and widget tests
+      - name: Core, network and app logic tests
         working-directory: tools/web
-        run: node --test test/core.test.mjs test/net.test.mjs test/model.test.mjs test/widget.test.mjs
+        run: node --test test/core.test.mjs test/net.test.mjs test/model.test.mjs
       # The core test records every call it made; the same calls through the native Rust core
       # must give byte-identical answers, so the phone and Windows can never disagree.
       - name: Native and JavaScript cores agree

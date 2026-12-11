@@ -3,7 +3,7 @@ name = "weathadock-web"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "weathadock-core behind one JSON entry point, for the iPhone web app and the Scriptable widget"
+description = "weathadock-core behind one JSON entry point, for the iPhone web app"
 
 [lib]
 crate-type = ["cdylib", "rlib"]

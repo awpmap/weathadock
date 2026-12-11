@@ -2,7 +2,7 @@
 //! whatever the services send. Each test here is one of those promises.
 use serde_json::{json, Value};
 use weathadock_core::weather::{
-    advance, alert_amount, alert_notice, alert_topic, alerts_to_announce, build_state, feels_like, ground_elevation, icon_from_text, nearby_stations, read_station, with_alerts, NwsData, Station,
+    advance, alert_amount, alert_notice, alert_notice_in, alert_topic, offset_at, place_from_geocoder, state_abbreviation, alerts_to_announce, build_state, feels_like, ground_elevation, icon_from_text, nearby_stations, read_station, with_alerts, NwsData, Station,
 };
 
 const HOUR: i64 = 3_600_000;
@@ -881,4 +881,36 @@ fn an_alert_says_how_much_will_fall() {
     assert_eq!(alert_amount("* WHAT...Southwest winds 25 to 35 mph with gusts up to 50 mph."), "");
     assert_eq!(alert_amount("* WHAT...Dense fog with visibility one quarter mile or less."), "");
     assert_eq!(alert_amount(""), "");
+}
+
+/// A notice names times in the offset in force then, across a daylight-saving change.
+#[test]
+fn alert_notice_across_daylight_saving() {
+    // Announced Sat 31 Oct 2026, 10 PM CDT (03:00 UTC); ends Sun 1 Nov, 6 AM CST (12:00 UTC).
+    let now = 1_793_502_000_000; // 2026-11-01T03:00:00Z
+    let a = json!({ "id": "a", "event": "Winter Storm Warning", "ends": "2026-11-01T06:00:00-06:00" });
+    assert_eq!(alert_notice_in(&a, "Chicago, IL", now, -18000, "America/Chicago").1, "Until Sun 6 AM · Chicago, IL");
+    // Without a zone the old behaviour stays (one offset for everything).
+    assert_eq!(alert_notice(&a, "Chicago, IL", now, -18000).1, "Until Sun 7 AM · Chicago, IL");
+    // Spring forward: announced Sat 13 Mar 2027 9 PM CST, ends Sun 14 Mar 9 AM CDT (14:00 UTC).
+    let now = 1_804_993_200_000; // 2027-03-14T03:00:00Z
+    let b = json!({ "id": "b", "event": "Flood Warning", "ends": "2027-03-14T09:00:00-05:00" });
+    assert_eq!(alert_notice_in(&b, "", now, -21600, "America/Chicago").1, "Until Sun 9 AM");
+    // Arizona keeps one offset.
+    assert_eq!(offset_at("America/Phoenix", -25200, now, now + 200 * 86_400_000), -25200);
+    // Same side of the change: unchanged; far side: one hour more or less.
+    assert_eq!(offset_at("America/New_York", -14400, 1_793_502_000_000, 1_793_502_000_000 + 3_600_000), -14400);
+    assert_eq!(offset_at("America/New_York", -14400, 1_793_502_000_000, 1_793_502_000_000 + 10 * 86_400_000), -18000);
+    assert_eq!(offset_at("", -14400, 1_793_502_000_000, 1_793_502_000_000 + 10 * 86_400_000), -14400);
+}
+
+#[test]
+fn zip_from_the_geocoder() {
+    let body = json!({ "results": [
+        { "name": "Elsewhere", "country_code": "CA", "postcodes": ["62701"], "latitude": 1.0, "longitude": 2.0, "admin1": "Ontario" },
+        { "name": "Springfield", "country_code": "US", "postcodes": ["62701", "62702"], "latitude": 39.80172, "longitude": -89.64371, "admin1": "Illinois" },
+    ] });
+    assert_eq!(place_from_geocoder("62701", &body), Some(json!({ "zip": "62701", "city": "Springfield", "state": "IL", "lat": 39.8017, "lon": -89.6437 })));
+    assert_eq!(place_from_geocoder("99999", &body), None);
+    assert_eq!(state_abbreviation("Puerto Rico"), Some("PR"));
 }

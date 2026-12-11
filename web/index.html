@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en" data-sky="night-clear">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="WeathaDock">
+<meta name="application-name" content="WeathaDock">
+<meta name="format-detection" content="telephone=no">
+<meta name="theme-color" content="#0f141d">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="Current conditions, rain timing, 48-hour and 7-day forecasts and official National Weather Service alerts.">
+<meta name="wd-build" content="@BUILD@">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://api.weather.gov https://api.open-meteo.com https://api.zippopotam.us https://geocoding-api.open-meteo.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<title>WeathaDock</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="stylesheet" href="css/app.css">
+<script src="js/boot.js"></script>
+</head>
+<body>
+<div id="app" aria-live="off">
+  <header class="bar" id="bar">
+    <button class="bar-place" id="bar-place" aria-haspopup="dialog" aria-controls="sheet-places">
+      <span class="bar-name" id="bar-name">WeathaDock</span>
+      <span class="bar-dots" id="bar-dots" aria-hidden="true"></span>
+    </button>
+    <div class="bar-mid" id="bar-mid" aria-hidden="true"></div>
+    <div class="bar-status" id="bar-status"></div>
+    <button class="bar-btn" id="bar-refresh" aria-label="Refresh"><span class="spin-wrap" id="bar-refresh-ic"></span></button>
+  </header>
+  <main class="pager" id="pager" aria-label="Places"></main>
+  <div class="ptr" id="ptr" aria-hidden="true"></div>
+  <p class="sr-only" id="live" role="status" aria-live="polite"></p>
+</div>
+
+<dialog class="sheet" id="sheet-alerts" aria-labelledby="sheet-alerts-title">
+  <div class="sheet-head"><h2 id="sheet-alerts-title">Alerts</h2><button class="sheet-x" data-close aria-label="Close">Done</button></div>
+  <div class="sheet-body" id="alerts-body"></div>
+</dialog>
+
+<dialog class="sheet" id="sheet-hourly" aria-labelledby="sheet-hourly-title">
+  <div class="sheet-head"><h2 id="sheet-hourly-title">Next 48 hours</h2><button class="sheet-x" data-close aria-label="Close">Done</button></div>
+  <div class="sheet-body" id="hourly-body"></div>
+</dialog>
+
+<dialog class="sheet" id="sheet-places" aria-labelledby="sheet-places-title">
+  <div class="sheet-head"><h2 id="sheet-places-title">Places</h2><button class="sheet-x" data-close aria-label="Close">Done</button></div>
+  <div class="sheet-body" id="places-body">
+    <section aria-labelledby="pl-h">
+      <h3 class="group-title" id="pl-h">Your places</h3>
+      <div class="card list" id="place-list" role="radiogroup" aria-label="Showing"></div>
+      <form class="card zip-form" id="zip-form" autocomplete="off" novalidate>
+        <label class="zip-label" for="zip-in">Add a place</label>
+        <div class="zip-row">
+          <input id="zip-in" class="zip-in" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="5" autocomplete="postal-code" enterkeyhint="done" placeholder="ZIP code" aria-describedby="zip-msg">
+          <button class="btn is-primary" id="zip-add" type="submit" disabled>Add</button>
+        </div>
+        <p class="zip-msg" id="zip-msg" aria-live="polite">A 5-digit US ZIP code.</p>
+      </form>
+    </section>
+    <section aria-labelledby="wg-h">
+      <h3 class="group-title" id="wg-h">Widgets and alert notifications</h3>
+      <div class="card pad" id="widget-card"></div>
+    </section>
+    <section aria-labelledby="src-h">
+      <h3 class="group-title" id="src-h">Data sources</h3>
+      <div class="card pad" id="sources"></div>
+    </section>
+    <section aria-labelledby="ab-h">
+      <h3 class="group-title" id="ab-h">About</h3>
+      <div class="card pad about" id="about"></div>
+    </section>
+  </div>
+</dialog>
+
+<script src="js/core.js"></script>
+<script src="js/fmt.js"></script>
+<script src="js/icons.js"></script>
+<script src="js/net.js"></script>
+<script src="js/model.js"></script>
+<script src="js/sky.js"></script>
+<script src="js/widget-file.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

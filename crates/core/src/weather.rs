@@ -294,6 +294,70 @@ pub fn place_from_zippopotam(zip: &str, body: &Value) -> Option<Value> {
     }))
 }
 
+/// The place from Open-Meteo's geocoder answer for a zip: the first US result that lists the
+/// zip among its postcodes. The fallback when zippopotam.us does not know the zip.
+pub fn place_from_geocoder(zip: &str, body: &Value) -> Option<Value> {
+    let hit = body["results"].as_array()?.iter().find(|r| {
+        r["country_code"] == "US" && r["postcodes"].as_array().map_or(false, |p| p.iter().any(|z| z == zip))
+    })?;
+    let admin = hit["admin1"].as_str().unwrap_or("");
+    Some(json!({
+        "zip": zip, "city": hit["name"].as_str()?, "state": state_abbreviation(admin).unwrap_or(admin),
+        "lat": round_to(num(&hit["latitude"])?, 4), "lon": round_to(num(&hit["longitude"])?, 4),
+    }))
+}
+
+/// "Illinois" -> "IL"
+pub fn state_abbreviation(name: &str) -> Option<&'static str> {
+    const STATES: [(&str, &str); 52] = [
+        ("Alabama", "AL"), ("Alaska", "AK"), ("Arizona", "AZ"), ("Arkansas", "AR"), ("California", "CA"), ("Colorado", "CO"),
+        ("Connecticut", "CT"), ("Delaware", "DE"), ("District of Columbia", "DC"), ("Florida", "FL"), ("Georgia", "GA"),
+        ("Hawaii", "HI"), ("Idaho", "ID"), ("Illinois", "IL"), ("Indiana", "IN"), ("Iowa", "IA"), ("Kansas", "KS"),
+        ("Kentucky", "KY"), ("Louisiana", "LA"), ("Maine", "ME"), ("Maryland", "MD"), ("Massachusetts", "MA"),
+        ("Michigan", "MI"), ("Minnesota", "MN"), ("Mississippi", "MS"), ("Missouri", "MO"), ("Montana", "MT"),
+        ("Nebraska", "NE"), ("Nevada", "NV"), ("New Hampshire", "NH"), ("New Jersey", "NJ"), ("New Mexico", "NM"),
+        ("New York", "NY"), ("North Carolina", "NC"), ("North Dakota", "ND"), ("Ohio", "OH"), ("Oklahoma", "OK"),
+        ("Oregon", "OR"), ("Pennsylvania", "PA"), ("Puerto Rico", "PR"), ("Rhode Island", "RI"), ("South Carolina", "SC"),
+        ("South Dakota", "SD"), ("Tennessee", "TN"), ("Texas", "TX"), ("Utah", "UT"), ("Vermont", "VT"), ("Virginia", "VA"),
+        ("Washington", "WA"), ("West Virginia", "WV"), ("Wisconsin", "WI"), ("Wyoming", "WY"),
+    ];
+    STATES.iter().find(|(n, _)| *n == name).map(|(_, a)| *a)
+}
+
+/// US zones that keep one offset all year.
+const NO_DST_ZONES: [&str; 12] = [
+    "America/Phoenix", "US/Arizona", "Pacific/Honolulu", "US/Hawaii", "America/Puerto_Rico", "America/St_Thomas",
+    "America/Virgin", "Pacific/Guam", "Pacific/Saipan", "Pacific/Pago_Pago", "US/Samoa", "Pacific/Kwajalein",
+];
+
+/// Whether US daylight saving time is in force at `ms` for a zone whose standard offset is `std`:
+/// from 2 AM standard time on the second Sunday of March to 2 AM daylight time (1 AM standard)
+/// on the first Sunday of November.
+fn us_dst(ms: i64, std: i32) -> bool {
+    use chrono::{Datelike, NaiveDate, Weekday};
+    let year = local(ms, std).year();
+    let sunday = |month: u32, nth: u32| -> Option<i64> {
+        let first = NaiveDate::from_ymd_opt(year, month, 1)?;
+        let shift = (7 + Weekday::Sun.num_days_from_monday() as i64 - first.weekday().num_days_from_monday() as i64) % 7;
+        Some(first.and_hms_opt(0, 0, 0)?.and_utc().timestamp_millis() + (shift + 7 * (nth as i64 - 1)) * DAY_MS)
+    };
+    let (Some(start), Some(end)) = (sunday(3, 2), sunday(11, 1)) else { return false };
+    let start = start + 2 * HOUR_MS - std as i64 * 1000;
+    let end = end + HOUR_MS - std as i64 * 1000;
+    (start..end).contains(&ms)
+}
+
+/// The UTC offset (seconds) in force at `ms` in `time_zone`, knowing it was `offset` at `at`.
+/// The state carries one offset, the one of the moment it was built; a time on the other side
+/// of a daylight-saving change needs the other one. Unknown or empty zones keep `offset`.
+pub fn offset_at(time_zone: &str, offset: i32, at: i64, ms: i64) -> i32 {
+    if time_zone.is_empty() || !time_zone.contains('/') || NO_DST_ZONES.contains(&time_zone) {
+        return offset;
+    }
+    let std = if us_dst(at, offset - 3600) { offset - 3600 } else { offset };
+    if us_dst(ms, std) { std + 3600 } else { std }
+}
+
 // ---------------------------------------------------------------- normalisation
 
 #[derive(Clone)]
@@ -1506,9 +1570,16 @@ pub fn alerts_to_announce(alerts: &[Value], seen: &[Value], limit: usize) -> (Ve
 /// "Winter Storm Warning" / "Until Wed 6 AM · Springfield, IL"; a statement leads with its topic:
 /// "Special Weather Statement" / "Patchy dense fog · Until 10 AM · Springfield, IL".
 pub fn alert_notice(alert: &Value, place: &str, now: i64, offset: i32) -> (String, String) {
+    alert_notice_in(alert, place, now, offset, "")
+}
+
+/// `alert_notice` for a place in `time_zone` (as the Weather Service names it, "America/Chicago"),
+/// so that a time past a daylight-saving change reads in the offset in force then.
+pub fn alert_notice_in(alert: &Value, place: &str, now: i64, offset: i32, time_zone: &str) -> (String, String) {
     let when = |ms: i64| {
-        let day = if local_date(ms, offset) == local_date(now, offset) { String::new() } else { format!("{} ", weekday_of(ms, offset)) };
-        format!("{day}{}", clock(ms, offset))
+        let at = offset_at(time_zone, offset, now, ms);
+        let day = if local_date(ms, at) == local_date(now, offset) { String::new() } else { format!("{} ", weekday_of(ms, at)) };
+        format!("{day}{}", clock(ms, at))
     };
     let onset = time_of(alert, "onset").filter(|t| *t > now + 10 * 60_000);
     let ends = time_of(alert, "ends").filter(|t| *t > now);

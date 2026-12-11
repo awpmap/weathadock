@@ -1,0 +1,15 @@
+{
+  "name": "weathadock-web-tools",
+  "private": true,
+  "description": "Builds and tests the iPhone web app and the Scriptable widget (not part of the Windows build)",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "binaryen": "132.0.0",
+    "esbuild": "0.24.2",
+    "playwright": "1.63.0"
+  }
+}

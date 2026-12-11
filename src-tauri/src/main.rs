@@ -547,7 +547,8 @@ fn notify_alerts(app: &AppHandle, state: &Value) {
     let place = active_location(app).map(|l| place_label(&l)).unwrap_or_default();
     let offset = state["utcOffset"].as_i64().unwrap_or(0) as i32;
     for alert in &news {
-        let (title, body) = weather::alert_notice(alert, &place, now_ms(), offset);
+        let zone = state["location"]["timeZone"].as_str().unwrap_or("");
+        let (title, body) = weather::alert_notice_in(alert, &place, now_ms(), offset, zone);
         let _ = app.notification().builder().title(title).body(body).show();
     }
 }

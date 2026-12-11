@@ -205,16 +205,9 @@ impl Net {
         let url = format!("https://geocoding-api.open-meteo.com/v1/search?name={zip}&count=10&language=en&format=json");
         match self.get_json(&url, "application/json", 0).await {
             Ok(body) => {
-                let hit = body["results"].as_array().into_iter().flatten().find(|r| {
-                    r["country_code"] == "US" && r["postcodes"].as_array().map_or(false, |p| p.iter().any(|z| z == zip))
-                });
-                if let Some(r) = hit {
-                    let round4 = |v: &Value| (v.as_f64().unwrap_or(0.0) * 10_000.0).round() / 10_000.0;
-                    let admin = r["admin1"].as_str().unwrap_or("");
-                    return json!({
-                        "ok": true, "zip": zip, "city": r["name"], "state": state_abbreviation(admin).unwrap_or(admin),
-                        "lat": round4(&r["latitude"]), "lon": round4(&r["longitude"]),
-                    });
+                if let Some(mut place) = weather::place_from_geocoder(zip, &body) {
+                    place["ok"] = json!(true);
+                    return place;
                 }
             }
             Err(_) => network_error = true,
@@ -249,20 +242,4 @@ fn describe(r: &Reading) -> String {
 
 pub fn chrono_now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
-}
-
-fn state_abbreviation(name: &str) -> Option<&'static str> {
-    const STATES: [(&str, &str); 52] = [
-        ("Alabama", "AL"), ("Alaska", "AK"), ("Arizona", "AZ"), ("Arkansas", "AR"), ("California", "CA"), ("Colorado", "CO"),
-        ("Connecticut", "CT"), ("Delaware", "DE"), ("District of Columbia", "DC"), ("Florida", "FL"), ("Georgia", "GA"),
-        ("Hawaii", "HI"), ("Idaho", "ID"), ("Illinois", "IL"), ("Indiana", "IN"), ("Iowa", "IA"), ("Kansas", "KS"),
-        ("Kentucky", "KY"), ("Louisiana", "LA"), ("Maine", "ME"), ("Maryland", "MD"), ("Massachusetts", "MA"),
-        ("Michigan", "MI"), ("Minnesota", "MN"), ("Mississippi", "MS"), ("Missouri", "MO"), ("Montana", "MT"),
-        ("Nebraska", "NE"), ("Nevada", "NV"), ("New Hampshire", "NH"), ("New Jersey", "NJ"), ("New Mexico", "NM"),
-        ("New York", "NY"), ("North Carolina", "NC"), ("North Dakota", "ND"), ("Ohio", "OH"), ("Oklahoma", "OK"),
-        ("Oregon", "OR"), ("Pennsylvania", "PA"), ("Puerto Rico", "PR"), ("Rhode Island", "RI"), ("South Carolina", "SC"),
-        ("South Dakota", "SD"), ("Tennessee", "TN"), ("Texas", "TX"), ("Utah", "UT"), ("Vermont", "VT"), ("Virginia", "VA"),
-        ("Washington", "WA"), ("West Virginia", "WV"), ("Wisconsin", "WI"), ("Wyoming", "WY"),
-    ];
-    STATES.iter().find(|(n, _)| *n == name).map(|(_, a)| *a)
 }

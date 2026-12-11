@@ -1,0 +1,16 @@
+{
+  "name": "WeathaDock",
+  "short_name": "WeathaDock",
+  "description": "Current conditions, rain timing, 48-hour and 7-day forecasts and official National Weather Service alerts.",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0f141d",
+  "theme_color": "#0f141d",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

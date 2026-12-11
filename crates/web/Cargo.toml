@@ -1,0 +1,13 @@
+[package]
+name = "weathadock-web"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "weathadock-core behind one JSON entry point, for the iPhone web app and the Scriptable widget"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+weathadock-core = { path = "../core" }
+serde_json = "1"

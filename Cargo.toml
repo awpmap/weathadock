@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/core", "src-tauri"]
+members = ["crates/core", "crates/web", "src-tauri"]
 resolver = "2"
 
 [profile.release]
@@ -8,3 +8,8 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# The iPhone web app's core (crates/web): small over fast; release stays as it is.
+[profile.web]
+inherits = "release"
+opt-level = "z"

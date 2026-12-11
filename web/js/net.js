@@ -1,4 +1,4 @@
-/* Network access for the web app and the widget: what src-tauri/src/net.rs does on Windows, step
+/* Network access for the web app: what src-tauri/src/net.rs does on Windows, step
    for step (grid lookup remembered per place, nearest official station, one retry, 404 = not found).
    Merging the answers is the core's job (WD.core), so both platforms show the same thing.
    `io` is the platform: { get(url, accept, ms) -> Promise<{status, json}>, sleep(ms) -> Promise,

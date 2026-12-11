@@ -1,6 +1,6 @@
 /* WeathaDock's weather rules (crates/core, the same code as the Windows app), compiled to plain
    JavaScript. WD.core.call(fn, args) runs one of crates/web's functions and returns its answer,
-   or throws. No WebAssembly, TextEncoder or timers are needed, so it also runs in Scriptable. */
+   or throws. No WebAssembly, TextEncoder or timers are needed, so it runs the same in every Safari and in the Node tests. */
 (function (G) {
   'use strict';
   var WD = G.WD = G.WD || {};

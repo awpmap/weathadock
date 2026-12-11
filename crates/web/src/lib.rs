@@ -1,4 +1,4 @@
-//! weathadock-core for the iPhone web app and the Scriptable widget: one entry point, JSON in and out.
+//! weathadock-core for the iPhone web app: one entry point, JSON in and out.
 //!   alloc(len) -> ptr       room for a request of `len` bytes (UTF-8 JSON); `call` takes it back and frees it
 //!   call(ptr, len) -> len   runs {"fn": name, ...args}; reply {"ok": value} or {"err": text}
 //!   out_ptr() -> ptr        where the reply is; valid until the next call

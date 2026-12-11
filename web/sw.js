@@ -24,7 +24,7 @@ self.addEventListener('fetch', function (e) {
   var url = new URL(req.url);
   if (url.origin !== self.location.origin) return;            /* weather hosts: straight to the network */
   if (url.pathname.indexOf(new URL('./', self.location).pathname) !== 0) return;
-  if (url.pathname.indexOf('/widget/') >= 0 || /version\.json$/.test(url.pathname)) return; /* always fresh */
+  if (/version\.json$/.test(url.pathname)) return; /* always fresh */
   if (req.mode === 'navigate') {
     /* the page: the newest build when online, the kept one offline */
     e.respondWith(fetch(req, { cache: 'no-cache' }).then(function (res) {

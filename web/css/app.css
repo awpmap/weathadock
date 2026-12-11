@@ -412,13 +412,6 @@ html.is-big .hrow .h-c { grid-area: c; white-space: normal; } html.is-big .hrow 
 .src-note { font-size: 0.82rem; color: var(--t2); margin-top: 0.45rem; line-height: 1.45; }
 .about p + p { margin-top: 0.45rem; }
 .about .diag { font-size: 0.75rem; color: var(--t3); margin-top: 0.6rem; -webkit-user-select: text; user-select: text; overflow-wrap: anywhere; }
-.wg-steps { margin: 0.6rem 0 0.8rem 1.1rem; padding: 0; font-size: 0.9rem; color: var(--t2); display: flex; flex-direction: column; gap: 0.35rem; line-height: 1.4; }
-.wg-steps b { color: var(--t1); }
-.wg-btns { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-.wg-msg { font-size: 0.82rem; color: var(--good); margin-top: 0.5rem; min-height: 1.2em; }
-
-/* the place opened from a widget, not saved */
-.peek { display: flex; align-items: center; gap: 0.6rem; padding: 0.6rem 0.8rem; border-radius: 0.9rem; background: rgba(124, 192, 255, 0.12); border: 1px solid rgba(124, 192, 255, 0.3); font-size: 0.85rem; color: #d6ebff; }
 
 @media (orientation: landscape) and (max-height: 500px) {
   .hero { grid-template-columns: auto auto 1fr; }

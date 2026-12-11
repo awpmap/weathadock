@@ -1,4 +1,4 @@
-/* Formatting shared by the web app and the widget. Every time is shown in the PLACE's time zone,
+/* Formatting for the web app. Every time is shown in the PLACE's time zone,
    12-hour, as the core writes its own words ("Rain starting at 4:15 PM"), never in the phone's. */
 (function (G) {
   'use strict';
@@ -63,8 +63,7 @@
     if (ends) return 'Until ' + when(ends, tz, n);
     return 'In effect now';
   }
-  /* The rain heads-up for surfaces that cannot update as time passes (widgets): clock times only,
-     never "in 25 min", which would be wrong a few minutes later. */
+  /* The rain heads-up as clock times ("Rain at 3:45 PM"); rainSoon uses minutes when it is close. */
   function rainAt(np, tz) {
     if (!np || !np.kind) return '';
     var w = kindWord(np.kind);

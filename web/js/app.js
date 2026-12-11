@@ -40,40 +40,15 @@
 
   var standalone = document.documentElement.classList.contains('is-standalone');
 
-  /* A widget tap opens Safari with the place in the address (#z=62701&v=alerts): show it, save nothing. */
-  function readHash() {
-    var h = new URLSearchParams((location.hash || '').replace(/^#/, ''));
-    var z = h.get('z'), v = h.get('v');
-    return { zip: /^\d{5}$/.test(z || '') ? z : null, view: ['alerts', 'hourly', 'overview', 'places'].indexOf(v) >= 0 ? v : null };
-  }
-
   var model = null, ui = { pages: {}, order: [], open: {}, hourSel: 0, docked: false };
 
-  function start(transient) {
-    model = WD.Model({ store: store, io: io, transient: transient });
+  function boot() {
+    model = WD.Model({ store: store, io: io });
     model.on('state', function () { renderAll(); });
     model.on('places', function () { buildPages(); renderAll(); });
     buildPages();
     renderAll();
     if (model.places().locations.length) model.start();
-    var h = readHash();
-    if (h.view && h.view !== 'overview') setTimeout(function () { openSheet(h.view); }, 60);
-  }
-
-  function boot() {
-    var h = readHash();
-    var saved = (store.load('places') || {}).locations || [];
-    var known = h.zip && saved.filter(function (l) { return l.zip === h.zip; })[0];
-    if (h.zip && !known) {
-      /* opened from a widget for a place this browser doesn't keep */
-      WD.Net(io).lookupZip(h.zip).then(function (r) {
-        if (r.ok) start({ zip: r.zip, city: r.city, state: r.state, lat: r.lat, lon: r.lon });
-        else start(null);
-      });
-      return;
-    }
-    start(null);
-    if (known) model.setActive(known.zip);
   }
 
   /* ---------------------------------------------------------------- pages */
@@ -241,7 +216,6 @@
     if (!s || s.status !== 'ok' || !s.current) return placeholder(s, zip);
     var t = tz(s), now = nowIso();
     var html = '';
-    if (model.places().transient) html += '<div class="peek">' + I.gl('info') + '<span>Opened from a widget. Add WeathaDock to your Home Screen to keep places.</span></div>';
     html += alertsBlock(s, t, now);
     if (s.stale) html += '<div class="notice">' + I.gl('offline') + '<span>' + esc(s.error || 'Couldn’t refresh the forecast.') + ' Last updated ' + esc(F.when(s.updatedAt, t, now)) + '.</span><button class="notice-btn" data-act="refresh">Retry</button></div>';
     html += heroBlock(s, t, now) + rainBlock(s, t) + hoursBlock(s, t) + daysBlock(s, t) + tilesBlock(s) + sunBlock(s, t) + footBlock(s, t, now);
@@ -652,10 +626,8 @@
       var on = l.zip === pl.activeZip;
       return '<div class="prow"><button class="ppick" role="radio" aria-checked="' + on + '" data-zip="' + esc(l.zip) + '"><span class="radio"></span><span><div class="pname">' + esc(F.place(l)) + '</div><div class="pzip">' + esc(l.zip) + '</div></span></button>' +
         (on ? '<span class="ptag">Showing</span>' : '') +
-        (many && !pl.transient ? '<button class="pdel" data-del="' + esc(l.zip) + '" aria-label="Remove ' + esc(F.place(l)) + '">' + I.gl('trash') + '</button>' : '') + '</div>';
+        (many ? '<button class="pdel" data-del="' + esc(l.zip) + '" aria-label="Remove ' + esc(F.place(l)) + '">' + I.gl('trash') + '</button>' : '') + '</div>';
     }).join('');
-    $('zip-form').hidden = !!pl.transient;
-    renderWidgetCard(s);
     var src = s.sources || {}, known = !!s.updatedAt, c = s.status === 'ok' && !s.stale && s.current;
     var dot = function (on) { return '<i class="' + (known ? (on ? 'is-on' : 'is-off') : '') + '"></i>'; };
     var where = !c ? '' : c.station ? 'Now measured at ' + c.station.name + ', ' + away(c.station.miles) + '.' : 'No official station close by has a recent report right now.';
@@ -728,34 +700,6 @@
   }
   zipForm($('zip-form'), $('zip-in'), $('zip-add'), $('zip-msg'), function () { scrollToActive(true); renderPlaces(); });
 
-  /* widgets: a Scriptable script with this place in it */
-  function renderWidgetCard(s) {
-    var pl = model.places(), loc = s.location || pl.locations[0];
-    var card = $('widget-card');
-    if (!loc) { card.innerHTML = '<p class="sub">Add a place first.</p>'; return; }
-    card.innerHTML = '<p class="sub">Home Screen and Lock Screen widgets come from <b>Scriptable</b>, a free app from the App Store. Its widgets also send a notification when a new alert is issued for ' + esc(F.place(loc)) + '. iOS decides when widgets refresh, usually every 15 to 60 minutes, so a notice can be late; Emergency Alerts still bring the most dangerous warnings at once.</p>' +
-      '<ol class="wg-steps"><li>Install <b>Scriptable</b> from the App Store.</li><li>Tap <b>Add to Scriptable</b> below and choose Scriptable (or tap <b>Copy script</b>, open Scriptable, tap +, and paste).</li><li>Run it once in Scriptable, then add a Scriptable widget and pick <b>WeathaDock</b> as its script. For another place, type its ZIP code as the widget’s Parameter.</li></ol>' +
-      '<div class="wg-btns"><button class="btn is-primary" id="wg-share">' + I.gl('download') + 'Add to Scriptable</button><button class="btn" id="wg-copy">Copy script</button></div><p class="wg-msg" id="wg-msg" aria-live="polite"></p>';
-    /* built before the tap: iOS only shares from a tap handler that hasn't awaited anything */
-    var file = WD.widgetFile(loc.zip, location.href.replace(/[#?].*$/, '').replace(/[^/]*$/, ''));
-    $('wg-share').onclick = function () {
-      var blob = new Blob([file.scriptable], { type: 'application/octet-stream' });
-      var f = typeof File !== 'undefined' ? new File([blob], 'WeathaDock.scriptable', { type: 'application/octet-stream' }) : null;
-      if (f && navigator.canShare && navigator.canShare({ files: [f] })) {
-        navigator.share({ files: [f], title: 'WeathaDock widget' }).catch(function () { /* cancelled */ });
-      } else {
-        var a = document.createElement('a');
-        a.href = URL.createObjectURL(blob); a.download = 'WeathaDock.scriptable';
-        document.body.appendChild(a); a.click(); a.remove();
-        setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
-      }
-    };
-    $('wg-copy').onclick = function () {
-      var done = function () { $('wg-msg').textContent = 'Copied. Open Scriptable, tap +, paste, and name it WeathaDock.'; };
-      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(file.script).then(done, function () { $('wg-msg').textContent = 'Couldn’t copy. Use Add to Scriptable instead.'; });
-    };
-  }
-
   /* ---------------------------------------------------------------- first run */
   function renderWelcome() {
     var el = $('welcome');
@@ -785,7 +729,6 @@
   document.addEventListener('visibilitychange', onShow);
   window.addEventListener('pageshow', function (e) { if (e.persisted) onShow(); });
   window.addEventListener('online', function () { if (model && document.visibilityState === 'visible') model.wake(); });
-  window.addEventListener('hashchange', function () { var h = readHash(); if (h.view && h.view !== 'overview') openSheet(h.view); });
 
   /* text size: rows restack when the phone's text is large */
   function sizeClass() {

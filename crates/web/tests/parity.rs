@@ -1,4 +1,4 @@
-//! The JavaScript build of the core (what the iPhone web app and widget run) must answer every
+//! The JavaScript build of the core (what the iPhone web app runs) must answer every
 //! request exactly as the native core does. tools/web/test/core.test.mjs records the requests it
 //! sent and the replies it got into dist/parity.json; this replays them natively.
 use serde_json::Value;

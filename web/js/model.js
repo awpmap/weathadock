@@ -17,9 +17,8 @@
     var io = opts.io;                     /* see net.js */
     var net = WD.Net(io);
     var now = io.now;
-    var transient = opts.transient || null; /* a place opened from a widget link: shown, never saved */
-    var places = transient ? { locations: [transient], activeZip: transient.zip } : (store.load('places') || { locations: [], activeZip: null });
-    var cache = transient ? {} : (store.load('cache') || {});
+    var places = store.load('places') || { locations: [], activeZip: null };
+    var cache = store.load('cache') || {};
     var listeners = { state: [], places: [] };
     var shown = null, failure = null, partial = false;
     var lastAttempt = 0, lastAlertCheck = 0, refreshing = null;
@@ -32,13 +31,13 @@
     });
 
     function emit(kind, v) { listeners[kind].forEach(function (f) { try { f(v); } catch (e) { setTimeout(function () { throw e; }); } }); }
-    function savePlaces() { if (!transient) store.save('places', places); emit('places', placesView()); }
-    function saveCache() { if (!transient) store.save('cache', cache); }
+    function savePlaces() { store.save('places', places); emit('places', placesView()); }
+    function saveCache() { store.save('cache', cache); }
     function active() {
       var z = places.activeZip;
       return places.locations.filter(function (l) { return l.zip === z; })[0] || places.locations[0] || null;
     }
-    function placesView() { return { locations: places.locations.slice(), activeZip: (active() || {}).zip || null, transient: !!transient }; }
+    function placesView() { return { locations: places.locations.slice(), activeZip: (active() || {}).zip || null }; }
     function updatedMs(s) { var t = Date.parse(s && s.updatedAt); return t > 0 ? t : null; }
 
     /* What to show now for a place (main.rs compose). */

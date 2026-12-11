@@ -276,21 +276,6 @@ test("loading: placeholders, not blank, while the services answer", async () => 
   await close();
 });
 
-test("opened from a widget in Safari: that place and its alerts, nothing saved", async () => {
-  const { page, seen, close } = await phone({ standalone: false, hash: "#z=62701&v=alerts" });
-  await page.waitForSelector("#sheet-alerts[open]", { timeout: 15000 });
-  await page.waitForTimeout(350);
-  await shot(page, "12-widget-tap");
-  await page.locator("#sheet-alerts [data-close]").click();
-  await drawn(page);
-  assert.match(await page.textContent(".page:not([inert])"), /Opened from a widget/);
-  assert.equal(await page.textContent("#bar-name"), "Springfield");
-  await sane(page, seen, "widget tap");
-  const keys = await page.evaluate(() => Object.keys(localStorage));
-  assert.ok(!keys.includes("wd_places"), "a peek never saves a place: " + keys);
-  await close();
-});
-
 test("large text: everything still fits", async () => {
   const { page, seen, close } = await phone({ storage: saved(["60601"]), device: "iPhone SE (3rd gen)" });
   await drawn(page);
@@ -314,19 +299,3 @@ test("landscape", async () => {
   await close();
 });
 
-test("the Places sheet builds the widget script for this place", async () => {
-  const { page, seen, close } = await phone({ storage: saved(["60601"]) });
-  await drawn(page);
-  await page.locator("#bar-place").click();
-  await page.waitForSelector("#sheet-places[open]");
-  await page.locator("#sheet-places .sheet-body").evaluate((e) => e.scrollTo(0, e.scrollHeight));
-  await page.waitForTimeout(250);
-  await shot(page, "16-widget-card");
-  const t = await page.textContent("#widget-card");
-  assert.match(t, /Scriptable/);
-  const script = await page.evaluate(() => window.WD.widgetFile("60601", location.origin + location.pathname).script);
-  assert.match(script, /const ZIP = "60601"/);
-  assert.match(script, /const SITE = "https:\/\/awpmap\.github\.io\/weathadock\/"/);
-  await sane(page, seen, "widget card");
-  await close();
-});

@@ -228,7 +228,7 @@ jobs:
           # Third run: docked on the taskbar. Record the bottom strip of the screen at full size.
           Get-Process weathadock -ErrorAction SilentlyContinue | Stop-Process -Force
           Start-Sleep -Seconds 2
-          '{"locations":[{"zip":"60601","city":"Chicago","state":"IL","lat":41.8858,"lon":-87.6181}],"activeZip":"60601","launchAtLogin":false,"alertNotifications":false,"placement":"taskbar","mouseBattery":true}' | Set-Content (Join-Path $cfg 'settings.json')
+          '{"locations":[{"zip":"60601","city":"Chicago","state":"IL","lat":41.8858,"lon":-87.6181}],"activeZip":"60601","launchAtLogin":false,"alertNotifications":false,"placement":"taskbar"}' | Set-Content (Join-Path $cfg 'settings.json')
           # Windows 11 keeps a new tray icon in its overflow menu. Bring this one out, so the
           # screenshots from here on show what the tray icon looks like.
           Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' -ErrorAction SilentlyContinue | Where-Object { $_.GetValue('ExecutablePath') -like '*weathadock.exe' } | ForEach-Object { Set-ItemProperty -Path $_.PSPath -Name IsPromoted -Value 1 -Type DWord; "TRAY icon brought out of the overflow menu" }
@@ -358,7 +358,7 @@ jobs:
           Write-Output "SCREENSHOT9-END"
           $back = [Smoke.Win]::Visible($dock.Id, 30)
           "STRIP after the taskbar emptied: $back"
-          if ($dock.HasExited) { Write-Error "WeathaDock (taskbar placement, mouse battery on) exited early with code $($dock.ExitCode)"; exit 1 }
+          if ($dock.HasExited) { Write-Error "WeathaDock (taskbar placement) exited early with code $($dock.ExitCode)"; exit 1 }
           Stop-Process -Id $dock.Id -Force -ErrorAction SilentlyContinue
           Get-Content $env:WEATHADOCK_LOG -ErrorAction SilentlyContinue | Select-Object -Last 120 | ForEach-Object { "TRACE $_" }
           # Where "now" was measured: the stations in reach and what the app read at the nearest.

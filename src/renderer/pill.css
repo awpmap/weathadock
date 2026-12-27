@@ -84,14 +84,14 @@ body { display: flex; align-items: center; text-shadow: 0 1px 2px rgba(0, 0, 0, 
 .d-h { display: inline-flex; align-items: center; gap: 7px; }
 .pill.is-dock .d-h .wx { font-size: 20px; }
 [data-glass="none"] .d-tx span { color: rgba(255, 255, 255, 0.78); font-weight: 500; }
-/* not enough room: fewer hours (4, 2, none), then no hint, no words, no mouse battery, and at
-   last an alert as its badge alone. The icon and the temperature always stay. */
+/* not enough room: fewer hours (4, 2, none), then no hint, no words, and at last
+   an alert as its badge alone. The icon and the temperature always stay. */
 .pill.is-dock[data-fit="1"] .d-hours > .d-h:nth-child(n+5), .pill.is-dock[data-fit="2"] .d-hours > .d-h:nth-child(n+3) { display: none; }
-.pill.is-dock:is([data-fit="3"], [data-fit="4"], [data-fit="5"], [data-fit="6"], [data-fit="7"]) :is(.d-hours, .p-sep) { display: none; }
-.pill.is-dock:is([data-fit="4"], [data-fit="5"], [data-fit="6"], [data-fit="7"]) .p-hint { display: none; }
-.pill.is-dock:is([data-fit="5"], [data-fit="6"], [data-fit="7"]) > .d-tx { display: none; }
-.pill.is-dock[data-fit="7"] .p-alert { padding: 0 3px; }
-.pill.is-dock[data-fit="7"] .p-alert span { display: none; }
+.pill.is-dock:is([data-fit="3"], [data-fit="4"], [data-fit="5"], [data-fit="6"]) :is(.d-hours, .p-sep) { display: none; }
+.pill.is-dock:is([data-fit="4"], [data-fit="5"], [data-fit="6"]) .p-hint { display: none; }
+.pill.is-dock:is([data-fit="5"], [data-fit="6"]) > .d-tx { display: none; }
+.pill.is-dock[data-fit="6"] .p-alert { padding: 0 3px; }
+.pill.is-dock[data-fit="6"] .p-alert span { display: none; }
 
 /* docked on a dark taskbar: the bar itself is the backdrop, so one soft shadow replaces the
    heavy halo that text over a wallpaper needs */
@@ -121,14 +121,3 @@ body { display: flex; align-items: center; text-shadow: 0 1px 2px rgba(0, 0, 0, 
 [data-bar="light"][data-glass="none"] .pill .wx [fill="url(#sk-moon)"] { fill: url(#sk-moon-ink); }
 [data-bar="light"][data-glass="none"] .pill .wx [fill="#FFFFFF"] { fill: #8fa3c2; }
 [data-bar="light"][data-glass="none"] .pill .wx :is([stroke="#FFFFFF"], [stroke="url(#sk-wind)"]) { stroke: #8fa3c2; stroke-opacity: 1; }
-
-/* mouse battery: same icon + two-line block as the hours */
-.d-batt .gl { font-size: 19px; flex: none; }
-/* an old reading (mouse asleep or off) steps back: the mouse dims, its words stay readable */
-.d-batt.is-stale .gl { opacity: .5; }
-.d-batt.is-low b, .d-batt.is-low .gl { color: #ffc15e; }
-.d-batt.is-urgent b, .d-batt.is-urgent .gl { color: #ff7a6b; }
-[data-bar="light"][data-glass="none"] .d-batt.is-low b, [data-bar="light"][data-glass="none"] .d-batt.is-low .gl { color: #9a5b00; }
-[data-bar="light"][data-glass="none"] .d-batt.is-urgent b, [data-bar="light"][data-glass="none"] .d-batt.is-urgent .gl { color: #c8321f; }
-.pill.is-dock:is([data-fit="3"], [data-fit="4"], [data-fit="5"]) .d-bsep { display: block; }
-.pill.is-dock:is([data-fit="6"], [data-fit="7"]) .d-batt { display: none; }

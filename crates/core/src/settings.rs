@@ -3,9 +3,9 @@
 
 use serde_json::{json, Map, Value};
 
-const PUBLIC_KEYS: [&str; 17] = [
+const PUBLIC_KEYS: [&str; 16] = [
     "glass", "layout", "widget", "widgetSet", "lockPosition", "snapToEdges", "widgetOnTop", "widgetOpacity",
-    "coveredMode", "placement", "taskbar", "showWidget", "launchAtLogin", "alertNotifications", "mouseBattery", "refreshMinutes", "zip",
+    "coveredMode", "placement", "taskbar", "showWidget", "launchAtLogin", "alertNotifications", "refreshMinutes", "zip",
 ];
 const SHOW_KEYS: [&str; 17] = [
     "location", "updated", "refresh", "icon", "temp", "condition", "highLow", "feelsLike", "incoming", "timeline",
@@ -37,7 +37,6 @@ pub fn defaults() -> Value {
         "coveredMode": "tray",      // while apps cover the widget: tray temperature | taskbar pill
         "showWidget": true, "lockPosition": false, "snapToEdges": true, "widgetOnTop": false, "widgetOpacity": 100,
         "launchAtLogin": true, "alertNotifications": true, "refreshMinutes": 10,
-        "mouseBattery": false,      // show a Logitech wireless mouse's battery level
         "widgetPos": null, "pillPos": null, "detailBounds": null, "notifiedAlerts": [],
     })
 }
@@ -102,7 +101,7 @@ pub fn sanitize_patch(patch: &Value, current: &Value) -> Map<String, Value> {
     pick("coveredMode", &[json!("taskbar"), json!("tray")]);
     pick("placement", &[json!("desktop"), json!("taskbar")]);
     pick("refreshMinutes", &[json!(5), json!(10), json!(15), json!(30)]);
-    for key in ["showWidget", "launchAtLogin", "alertNotifications", "mouseBattery", "lockPosition", "snapToEdges", "widgetOnTop"] {
+    for key in ["showWidget", "launchAtLogin", "alertNotifications", "lockPosition", "snapToEdges", "widgetOnTop"] {
         if let Some(b) = patch[key].as_bool() {
             out.insert(key.to_string(), json!(b));
         }
@@ -162,6 +161,7 @@ pub fn load(stored: Option<Value>) -> Value {
         o.remove("location");
         o.remove("zip");
         o.remove("lastSeenVersion");
+        o.remove("mouseBattery"); // removed in 1.1.29
     }
     data["widget"] = sanitize_widget(&data["widget"].clone(), &widget_defaults());
     data["taskbar"] = sanitize_taskbar(&data["taskbar"].clone(), &taskbar_defaults());
@@ -171,7 +171,7 @@ pub fn load(stored: Option<Value>) -> Value {
     // Re-validate everything else so a hand-edited file cannot put the app in a bad state.
     let clean = sanitize_patch(&data.clone(), &data);
     let fallback = defaults();
-    for key in ["glass", "coveredMode", "placement", "refreshMinutes", "showWidget", "launchAtLogin", "alertNotifications", "mouseBattery",
+    for key in ["glass", "coveredMode", "placement", "refreshMinutes", "showWidget", "launchAtLogin", "alertNotifications",
         "lockPosition", "snapToEdges", "widgetOnTop", "widgetOpacity", "layout"] {
         data[key] = clean.get(key).cloned().unwrap_or_else(|| fallback[key].clone());
     }
@@ -236,6 +236,14 @@ mod tests {
         assert_eq!(d["widget"]["size"], "medium");
         assert_eq!(d["widget"]["show"]["daily"], false);
         assert!(d["widget"]["show"].get("evil").is_none());
+    }
+
+    #[test]
+    fn drops_the_removed_mouse_battery_setting() {
+        let d = load(Some(json!({ "mouseBattery": true, "refreshMinutes": 15 })));
+        assert!(d.get("mouseBattery").is_none());
+        assert_eq!(d["refreshMinutes"], 15);
+        assert!(sanitize_patch(&json!({ "mouseBattery": true }), &d).is_empty());
     }
 
     #[test]

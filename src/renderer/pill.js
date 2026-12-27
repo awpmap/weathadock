@@ -3,7 +3,7 @@
   'use strict';
   var U = window.SkyUI, I = window.SkyIcons, esc = U.esc;
   var root = document.getElementById('root');
-  var state = null, last = '', dock = false, wantDock = false, room = 0, opt = { condition: true, highLow: true, hint: true, hours: 4 }, batt = null;
+  var state = null, last = '', dock = false, wantDock = false, room = 0, opt = { condition: true, highLow: true, hint: true, hours: 4 };
 
   function shortEvent(ev) {
     /* "Severe Thunderstorm Warning" -> "Severe T-Storm Warning"; keep the official wording otherwise */
@@ -64,8 +64,6 @@
         if (hs.length) html += '<i class="p-sep"></i><span class="d-hours" data-open="hourly">' + hs.map(function (h) {
           return '<span class="d-h">' + I.wx(h.icon, h.isDay) + '<span class="d-tx"><b>' + U.deg(h.temp) + '</b><span>' + esc(U.hour(h.time, tz)) + '</span></span></span>';
         }).join('') + '</span>';
-        if (batt) html += '<i class="p-sep d-bsep"></i><span class="d-h d-batt' + (batt.urgent ? ' is-urgent' : batt.low ? ' is-low' : '') + (batt.stale ? ' is-stale' : '') + '" title="' + (batt.stale ? 'Mouse battery, last read ' + batt.age + '. The mouse is asleep or off.' : 'Mouse battery') + '">' + I.gl('mouse') +
-          '<span class="d-tx"><b>' + esc(batt.label) + '</b><span>' + (batt.stale ? batt.age : batt.charging ? 'Charging' : 'Mouse') + '</span></span></span>';
       }
     }
     var tip = asOf && !(opt.condition || opt.highLow) ? asOf : '';
@@ -84,7 +82,7 @@
     var tight = root.querySelector('.p-alert.is-tight');
     if (tight) tight.classList.remove('is-tight');
     if (!dock) return;
-    for (var level = 1; level <= 6 && root.scrollWidth > room; level++) root.setAttribute('data-fit', level);
+    for (var level = 1; level <= 5 && root.scrollWidth > room; level++) root.setAttribute('data-fit', level);
     if (root.scrollWidth <= room) return;
     /* What is still too wide is a long alert name (or the note that the weather is
        unavailable). It is cut short, and when too little of an alert's name would be left to
@@ -98,7 +96,7 @@
       if (b.scrollWidth > b.clientWidth) topic.classList.add('is-tight');
     }
     var name = root.querySelector('.p-alert span');
-    if (name && name.offsetWidth < 56) root.setAttribute('data-fit', 7);
+    if (name && name.offsetWidth < 56) root.setAttribute('data-fit', 6);
   }
 
   function reportSize() {
@@ -127,7 +125,6 @@
     }
     sky.onSettings(place);
     sky.getSettings().then(place);
-    if (sky.onBattery) { var power = function (b) { batt = b && b.tier ? b : null; last = ''; render(); }; sky.onBattery(power); sky.getBattery().then(power); }
     if (sky.onDock) { sky.onDock(bar); sky.getDock().then(bar); }
     sky.onState(function (s) { state = s; render(); });
     sky.getState().then(function (s) { state = s; render(); });

@@ -1,3 +1,7 @@
+## WeathaDock 1.1.29
+
+**The mouse battery is gone.** WeathaDock no longer reads or shows a mouse's battery level. The setting, the level on the taskbar, the line in the tray tooltip and the low-battery notices are all removed. Everything about the weather is unchanged.
+
 ## WeathaDock 1.1.28
 
 **Old weather says it is old.** If the forecast can't be refreshed for a while, the docked weather says "As of 2:31 PM" under the conditions and the temperature steps back, so an old reading is never taken for the current one.

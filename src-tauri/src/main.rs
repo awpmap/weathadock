@@ -2,8 +2,6 @@
 //! WeathaDock: a transparent desktop weather widget with tray and taskbar presence.
 //! This file owns the windows, tray, settings, refresh schedule and desktop/taskbar switching.
 
-#[cfg(windows)]
-mod hidpp;
 mod net;
 mod updater;
 #[cfg(windows)]
@@ -61,19 +59,6 @@ struct Shared {
     /// window label -> intended size (physical px)
     sizes: Mutex<HashMap<String, (u32, u32)>>,
     tray_number: Mutex<Option<Vec<u8>>>,
-    /// Mouse battery: last reading as (percent, charging), when it was last tried, and whether the
-    /// low-battery notice has been shown for this discharge.
-    battery: Mutex<Option<(u8, bool)>>,
-    battery_smooth: Mutex<weathadock_core::battery::Smoother>,
-    battery_tried: Mutex<i64>,
-    /// When the mouse last gave a good reading, the age last sent to the windows (minutes, -1 when
-    /// fresh), and what the last checks found, for "Copy details" in Settings.
-    battery_at: Mutex<i64>,
-    battery_age_sent: Mutex<i64>,
-    battery_log: Mutex<std::collections::VecDeque<String>>,
-    battery_tier: Mutex<weathadock_core::battery::Bands>,
-    /// The band the user was last notified about (low or urgent), so each is announced once.
-    battery_warned: Mutex<Option<weathadock_core::battery::Tier>>,
     /// Room for the docked taskbar strip in logical px (0 when it cannot dock), and whether the taskbar is light.
     dock: Mutex<(u32, bool)>,
     pending_section: Mutex<Option<String>>,
@@ -386,7 +371,6 @@ fn start_scheduler(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_secs(20)).await;
-            check_battery(&app, false);
             let Some(loc) = active_location(&app) else { continue };
             present(&app);
             let st = shared(&app);
@@ -407,126 +391,6 @@ fn start_scheduler(app: &AppHandle) {
             } else if !(0..ALERTS_EVERY_MS).contains(&since_alerts) {
                 check_alerts(&app, &loc).await;
             }
-        }
-    });
-}
-
-// Checked on every scheduler pass (20 s), so plugging the mouse in shows up quickly. One check is a single
-// short exchange with the receiver on a background thread.
-const BATTERY_EVERY_MS: i64 = 15_000;
-
-/// A reading older than this is shown as old: the mouse is asleep, switched off or out of reach.
-const BATTERY_STALE_MS: i64 = 3 * 60_000;
-
-/// Minutes since the last good reading once it counts as old, otherwise -1.
-fn battery_age(app: &AppHandle) -> i64 {
-    let at = *shared(app).battery_at.lock().unwrap();
-    let age = now_ms() - at;
-    if at > 0 && age > BATTERY_STALE_MS { age / 60_000 } else { -1 }
-}
-
-fn age_text(minutes: i64) -> String {
-    match minutes {
-        m if m < 60 => format!("{m} min ago"),
-        m if m < 48 * 60 => format!("{} h ago", m / 60),
-        m => format!("{} d ago", m / 1440),
-    }
-}
-
-fn battery_info(app: &AppHandle) -> Value {
-    use weathadock_core::battery::Tier;
-    let st = shared(app);
-    let reading = *st.battery.lock().unwrap();
-    let tier = st.battery_tier.lock().unwrap().shown();
-    match (reading, tier) {
-        (Some((_, charging)), Some(tier)) if flag(app, "mouseBattery") => {
-            let age = battery_age(app);
-            // An old reading says nothing about charging right now.
-            let (charging, stale) = (charging && age < 0, age >= 0);
-            json!({ "tier": tier.id(), "label": tier.label_when(charging), "charging": charging,
-                    "low": tier == Tier::Low && !charging, "urgent": tier == Tier::Urgent && !charging,
-                    "stale": stale, "age": if stale { Value::from(age_text(age)) } else { Value::Null } })
-        }
-        _ => Value::Null,
-    }
-}
-
-/// Keep the last checks for "Copy details" in Settings: what each device answered, nothing else.
-fn battery_note(app: &AppHandle, line: String) {
-    trace(format!("mouse battery: {line}"));
-    let st = shared(app);
-    let mut log = st.battery_log.lock().unwrap();
-    if log.len() == 60 {
-        log.pop_front();
-    }
-    log.push_back(format!("{} {line}", chrono::Local::now().format("%H:%M:%S")));
-}
-
-/// Read the mouse battery when the option is on: on every scheduler pass, or right away with `now`.
-/// The last reading is kept while the mouse is asleep, and marked as old after a few minutes.
-fn check_battery(app: &AppHandle, now: bool) {
-    let st = shared(app);
-    if !flag(app, "mouseBattery") {
-        return;
-    }
-    {
-        let mut tried = st.battery_tried.lock().unwrap();
-        if !now && now_ms() - *tried < BATTERY_EVERY_MS {
-            return;
-        }
-        *tried = now_ms();
-    }
-    let app = app.clone();
-    std::thread::spawn(move || {
-        #[cfg(windows)]
-        let (reading, notes) = hidpp::mouse_battery();
-        #[cfg(windows)]
-        let reading = reading.map(|b| (b.percent, b.charging));
-        #[cfg(not(windows))]
-        let (reading, notes): (Option<(u8, bool)>, Vec<String>) = (None, Vec::new());
-        let st = shared(&app);
-        let mut changed = false;
-        let mut line = notes.join("; ");
-        if let Some((raw_percent, raw_charging)) = reading {
-            // Single readings wander with what the mouse is doing; show the steadied value.
-            let (percent, charging) = st.battery_smooth.lock().unwrap().push(raw_percent, raw_charging);
-            use weathadock_core::battery::Tier;
-            // The number wanders by a few points, so what is shown is the band it falls in.
-            // Low and Charge now only appear once several checks in a row agree.
-            let band = {
-                let mut bands = st.battery_tier.lock().unwrap();
-                let before = bands.shown();
-                let band = bands.push(percent);
-                changed = band != before;
-                band
-            };
-            line.push_str(&format!(" -> steadied {percent}%, shown {}{}", band.map_or("nothing yet", |b| b.label()), if charging { " charging" } else { "" }));
-            *st.battery_at.lock().unwrap() = now_ms();
-            changed |= st.battery.lock().unwrap().replace((percent, charging)).map(|b| b.1) != Some(charging);
-            // One notice when it gets low and one when it must be charged; charging or a good level resets both.
-            let mut warned = st.battery_warned.lock().unwrap();
-            if charging || band.map_or(true, |b| b >= Tier::Mid) {
-                *warned = None;
-            } else if let Some(band) = band.filter(|b| warned.map_or(true, |w| *b < w)) {
-                *warned = Some(band);
-                let (title, body) = if band == Tier::Urgent {
-                    ("Charge your mouse now", "The mouse battery is almost empty.")
-                } else {
-                    ("Mouse battery low", "Charge your mouse soon.")
-                };
-                let _ = app.notification().builder().title(title).body(body).show();
-            }
-            drop(warned);
-        }
-        battery_note(&app, line);
-        // Tell the windows when the reading changes, goes old, or its age moves on.
-        let age = battery_age(&app);
-        if std::mem::replace(&mut *st.battery_age_sent.lock().unwrap(), age) != age {
-            changed = true;
-        }
-        if changed {
-            let _ = app.emit("sky:battery", battery_info(&app));
-            update_tray(&app);
         }
     });
 }
@@ -585,22 +449,6 @@ fn tray_tooltip(app: &AppHandle) -> String {
     }
     if let Some(h) = s["nextPrecip"]["headline"].as_str().filter(|h| !h.is_empty()) {
         parts.push(h.to_string());
-    }
-    let battery = battery_info(app);
-    if let Some(tier) = battery["tier"].as_str() {
-        let level = match tier {
-            "urgent" => "almost empty",
-            "low" => "low",
-            "mid" => "mid",
-            _ => "good",
-        };
-        let note = match (battery["age"].as_str(), battery["charging"].as_bool()) {
-            (Some(age), _) => format!(" (read {age})"),
-            (None, Some(true)) => ", charging".to_string(),
-            (None, _) if tier == "urgent" => ", charge it now".to_string(),
-            _ => String::new(),
-        };
-        parts.push(format!("Mouse battery {level}{note}"));
     }
     // A line that does not fit is left out whole instead of being cut in the middle.
     let mut text = String::new();
@@ -1224,10 +1072,6 @@ fn apply_settings(app: &AppHandle, patch: &Value) {
             place_pill(app);
         });
     }
-    if changed("mouseBattery") {
-        let _ = app.emit("sky:battery", battery_info(app));
-        check_battery(app, true);
-    }
     publish_settings(app);
 }
 
@@ -1543,25 +1387,6 @@ fn dock_info(app: &AppHandle) -> Value {
 }
 
 #[tauri::command]
-fn get_battery(app: AppHandle) -> Value {
-    battery_info(&app)
-}
-
-/// What the last mouse battery checks found, as text the user can copy and send. It holds only
-/// the app version, Logitech product ids and the battery replies.
-#[tauri::command]
-fn get_battery_log(app: AppHandle) -> String {
-    let st = shared(&app);
-    let log = st.battery_log.lock().unwrap();
-    let mut text = format!("WeathaDock {} mouse battery details\n", app.package_info().version);
-    for line in log.iter() {
-        text.push_str(line);
-        text.push('\n');
-    }
-    text
-}
-
-#[tauri::command]
 fn get_dock(app: AppHandle) -> Value {
     // Measure now: the strip's page can ask before the window has been placed for the first time.
     let _ = pill_geometry(&app, 0);
@@ -1602,7 +1427,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_state, get_settings, set_settings, get_locations, lookup_zip, add_location, remove_location,
             set_active_location, complete_setup, refresh_now, open_detail_cmd, take_pending_section, window_control,
-            window_drag, move_by, drag_end, set_content_size, set_tray_icon, show_context_menu, get_dock, get_battery, get_battery_log, get_update_state,
+            window_drag, move_by, drag_end, set_content_size, set_tray_icon, show_context_menu, get_dock, get_update_state,
             check_for_updates, install_update, quit_cmd
         ])
         .setup(|app| {
@@ -1628,15 +1453,7 @@ fn main() {
                 sizes: Mutex::new(HashMap::new()),
                 tray_number: Mutex::new(None),
                 dock: Mutex::new((0, false)),
-                battery: Mutex::new(None),
-                battery_smooth: Mutex::new(Default::default()),
-                battery_tried: Mutex::new(0),
-                battery_at: Mutex::new(0),
-                battery_age_sent: Mutex::new(-1),
                 started: std::time::Instant::now(),
-                battery_log: Mutex::new(Default::default()),
-                battery_tier: Mutex::new(Default::default()),
-                battery_warned: Mutex::new(None),
                 pending_section: Mutex::new(None),
                 covered: Mutex::new(Covered::default()),
                 quitting: AtomicBool::new(false),
@@ -1655,7 +1472,6 @@ fn main() {
                 open_setup(&handle);
             }
             start_scheduler(&handle);
-            check_battery(&handle, true);
             start_ticking(&handle);
             // Look for updates shortly after launch and then every six hours.
             let updates = handle.clone();

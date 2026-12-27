@@ -57,6 +57,7 @@
         <h2 class="group-title">Locations</h2>
         <div class="card set" id="loc-card">
           <div id="loc-list" role="radiogroup" aria-label="Saved locations"></div>
+          <p class="loc-note" id="loc-note" aria-live="polite" hidden></p>
           <form class="set-row loc-add" id="loc-form" novalidate>
             <span class="set-ic" data-gl="plus"></span>
             <div class="set-tx"><label class="set-name" for="zip">Add a location</label><div class="set-sub"><span class="inline-status" id="zip-status" aria-live="polite">US ZIP code. The new place becomes the active one.</span></div></div>
@@ -67,8 +68,16 @@
           </form>
         </div>
 
-        <h2 class="group-title">Placement</h2>
-        <div class="card set">
+        <h2 class="group-title" data-mac-only>Menu bar</h2>
+        <div class="card set" data-mac-only>
+          <div class="set-row">
+            <span class="set-ic" data-gl="pin"></span>
+            <div class="set-tx"><div class="set-name">Always in the menu bar</div><div class="set-sub">Click the temperature to open this window. To move it, hold ⌘ Command and drag it; it stays where you leave it.</div></div>
+          </div>
+        </div>
+
+        <h2 class="group-title" data-win-only>Placement</h2>
+        <div class="card set" data-win-only>
           <div class="set-row">
             <span class="set-ic" data-gl="pin"></span>
             <div class="set-tx"><div class="set-name">Show the weather</div><div class="set-sub" id="placement-sub"></div></div>
@@ -149,13 +158,13 @@
         <div class="card set">
           <div class="set-row">
             <span class="set-ic" data-gl="bell"></span>
-            <div class="set-tx"><div class="set-name">Alert notifications</div><div class="set-sub">Notify me when the National Weather Service issues a new alert for the active location.</div></div>
+            <div class="set-tx"><div class="set-name">Alert notifications</div><div class="set-sub">Notify me when the National Weather Service issues a new alert for a place you’re showing.</div></div>
             <button class="switch" role="switch" data-set="alertNotifications" aria-label="Alert notifications"></button>
           </div>
           <div class="set-row">
             <span class="set-ic" data-gl="rocket"></span>
-            <div class="set-tx"><div class="set-name">Start with Windows</div><div class="set-sub">Open WeathaDock quietly when you sign in. It can also be turned off in Task Manager under Startup apps.</div></div>
-            <button class="switch" role="switch" data-set="launchAtLogin" aria-label="Start with Windows"></button>
+            <div class="set-tx"><div class="set-name" data-win-only>Start with Windows</div><div class="set-sub" data-win-only>Open WeathaDock quietly when you sign in. It can also be turned off in Task Manager under Startup apps.</div><div class="set-name" data-mac-only>Open at login</div><div class="set-sub" data-mac-only>Open WeathaDock quietly when you log in to your Mac.</div></div>
+            <button class="switch" role="switch" data-set="launchAtLogin" aria-label="Start when you sign in"></button>
           </div>
           <div class="set-row">
             <span class="set-ic" data-gl="refresh"></span>

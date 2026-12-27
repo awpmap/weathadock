@@ -1,0 +1,63 @@
+#!/bin/bash
+# Installs the disk image on a Mac runner the way a person would, starts the app and checks what
+# the menu bar shows. Screenshots go into the log as base64, between SHOT-<name>-BEGIN and -END.
+set -u
+dmg=$1
+dir="$HOME/Library/Application Support/app.weathadock.desktop"
+log=/tmp/weathadock.log
+swiftc -o /tmp/menubar "$(dirname "$0")/menubar.swift" || exit 1
+
+shot() { # name, [menu bar only]
+  screencapture -x /tmp/s.png
+  local w; w=$(sips -g pixelWidth /tmp/s.png | awk '/pixelWidth/ {print $2}')
+  if [ "${2:-}" = bar ]; then sips -c 60 "$w" --cropOffset 1 1 /tmp/s.png --out /tmp/c.png >/dev/null
+  else sips -s format jpeg -s formatOptions 80 /tmp/s.png --out /tmp/c.png >/dev/null; fi
+  echo "SHOT-$1-BEGIN"; base64 -i /tmp/c.png | fold -w 4000; echo "SHOT-$1-END"
+}
+fail() { echo "::error::$1"; shot failure; cat "$log" 2>/dev/null; cat "$dir/crash.log" 2>/dev/null; exit 1; }
+stop() { pkill -x weathadock; sleep 2; }
+start() { open --env WEATHADOCK_LOG=$log /Applications/WeathaDock.app; }
+settings() { mkdir -p "$dir"; echo "$1" > "$dir/settings.json"; }
+one='{"zip":"60601","city":"Chicago","state":"IL","lat":41.8858,"lon":-87.6181}'
+two='{"zip":"80202","city":"Denver","state":"CO","lat":39.7516,"lon":-104.9977}'
+
+# The play button and the sound item, as on a Mac that plays music.
+defaults -currentHost write com.apple.controlcenter NowPlaying -int 18
+defaults -currentHost write com.apple.controlcenter Sound -int 18
+killall ControlCenter; sleep 5
+
+# The disk image: its window, then the app opened straight from it moves itself to Applications.
+hdiutil attach "$dmg" -noautoopen >/dev/null || fail "The disk image does not open."
+open /Volumes/WeathaDock; sleep 4; shot dmg
+osascript -e 'tell application "Finder" to close every window' >/dev/null 2>&1
+open --env WEATHADOCK_LOG=$log /Volumes/WeathaDock/WeathaDock.app; sleep 10
+[ -d /Applications/WeathaDock.app ] || fail "The app did not move to Applications."
+pgrep -lf /Applications/WeathaDock.app/Contents/MacOS/weathadock || fail "The app is not running from Applications."
+hdiutil detach /Volumes/WeathaDock -force >/dev/null
+shot setup
+
+# Two places that take turns.
+stop; settings "{\"locations\":[$one,$two],\"activeZip\":\"60601\",\"rotate\":[\"60601\",\"80202\"],\"launchAtLogin\":true}"
+start; sleep 25
+shot turn1 bar; first=$(/tmp/menubar) || fail "The weather is not beside the play button: $first"
+sleep 10
+shot turn2 bar; second=$(/tmp/menubar) || fail "The weather moved away from the play button: $second"
+echo "MENU BAR $first"; echo "MENU BAR $second"
+[ "$first" = "$second" ] || fail "The item changed its place or width between turns."
+grep -q '"Chicago' $log && grep -q '"Denver' $log || fail "The two places did not take turns."
+shot notification
+ls ~/Library/LaunchAgents; plutil -p ~/Library/LaunchAgents/WeathaDock.plist
+ps -axo rss,comm | grep -i '[w]eathadock' | awk '{printf "MEMORY menu bar only: %.0f MB %s\n", $1/1024, $2}'
+t0=$(ps -o time= -p "$(pgrep -x weathadock)"); sleep 20; echo "PROCESSOR time over 20 s: $t0 -> $(ps -o time= -p "$(pgrep -x weathadock)")"
+start; sleep 8; shot window
+stop
+
+# One place.
+settings "{\"locations\":[$one],\"activeZip\":\"60601\",\"launchAtLogin\":false}"
+start; sleep 15; shot single bar
+/tmp/menubar || fail "The weather is not beside the play button."
+pgrep -x weathadock >/dev/null || fail "The app stopped."
+stop
+[ -s "$dir/crash.log" ] && fail "The app reported a crash."
+grep -v '^now:' $log | cut -c1-200 | tail -60
+exit 0

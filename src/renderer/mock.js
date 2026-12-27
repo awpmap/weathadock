@@ -2,6 +2,7 @@
    ?scenario=clear-day|rain-soon|snow-night|severe-alert|loading|error
    Extras for design work: &stale=1 (mark data stale), &section=hourly (detail.html start section),
    &setup=1 (no locations yet), &places=1 (single location; default is two), &layout=<preset id> (see presets.js), &widget=<url-encoded JSON WidgetConfig, merged over the preset; layout becomes 'custom'>,
+   &rotate=1 (the first two places take turns on the taskbar or in the menu bar; the strip shows the first one's name),
    &update=ready|downloading|unsupported|error|available (available: "Check for updates" finds and downloads one). */
 (function () {
   'use strict';
@@ -346,6 +347,7 @@
     layout: startPreset ? startPreset.id : 'full',
     widget: startPreset ? clone(startPreset.widget) : null,
     taskbar: { condition: true, highLow: true, hint: true, hours: Number(params.get('hours') || 4) }, coveredMode: 'tray', placement: params.get('placement') === 'taskbar' ? 'taskbar' : 'desktop', showWidget: true, launchAtLogin: true, alertNotifications: true, refreshMinutes: 10,
+    rotate: params.get('rotate') === '1' ? ['62701', '80202'] : [],
     lockPosition: params.get('lock') === '1', snapToEdges: true, widgetOnTop: false, widgetOpacity: 100
   };
   if (params.get('widget')) {
@@ -474,6 +476,8 @@
     windowControl: function (action) { log('windowControl', action); },
     moveBy: function (dx, dy) { log('moveBy', dx, dy); },
     dragEnd: function () { log('dragEnd'); },
+    getBar: function () { return later({ label: params.get('rotate') === '1' ? LOC.city : null, state: clone(state) }, 30); },
+    onBar: function (cb) { stateCbs.push(function (s) { cb({ label: params.get('rotate') === '1' ? LOC.city : null, state: s }); }); },
     getDock: function () { return Promise.resolve({ room: Number(params.get('room') || 0), light: params.get('bar') === 'light' }); },
     onDock: function () {},
     showContextMenu: function () { window.__contextMenus = (window.__contextMenus || 0) + 1; log('showContextMenu'); },

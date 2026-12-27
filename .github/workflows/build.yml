@@ -476,6 +476,102 @@ jobs:
           path: ${{ steps.installer.outputs.file }}
           if-no-files-found: error
           retention-days: 30
+  # The Mac app, for Apple silicon. It is signed without a paid Apple account ("ad hoc"), so macOS
+  # asks the person to allow it the first time.
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: npm ci
+      - run: cargo fetch --locked --target aarch64-apple-darwin
+      # CI is emptied because the bundler skips the disk image's layout where it is set.
+      - name: Build
+        run: CI= npm run build
+      - name: Collect the disk image and the update package
+        shell: bash
+        run: |
+          version=$(jq -r .version src-tauri/tauri.conf.json)
+          mkdir -p mac
+          cp target/release/bundle/dmg/*.dmg mac/
+          COPYFILE_DISABLE=1 tar -czf "mac/WeathaDock_${version}_aarch64.app.tar.gz" -C target/release/bundle/macos WeathaDock.app
+          codesign --verify --deep --strict --verbose=2 target/release/bundle/macos/WeathaDock.app
+          ls -l mac target/release/weathadock
+      - name: Check that an update unpacks and takes the app's place
+        run: WEATHADOCK_TEST_ARCHIVE="$(ls "$PWD"/mac/*.app.tar.gz)" cargo test --release --locked -p weathadock
+      - name: Smoke test
+        run: bash tools/mac/smoke.sh mac/*.dmg
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: WeathaDock-mac
+          path: mac/
+          if-no-files-found: error
+  # The Mac's own test build, apart from the Windows one so that neither replaces the other.
+  test-build-mac:
+    needs: mac
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: WeathaDock-mac
+          path: mac
+      - name: Offer it as the Mac test build
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          notes="Mac test build of pull request #$PR (commit ${SHA:0:7}), for trying before a release."
+          cp mac/*.dmg WeathaDock.dmg
+          if gh release view test-build-mac --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload test-build-mac WeathaDock.dmg --clobber --repo "$REPO"
+            gh release edit test-build-mac --repo "$REPO" --prerelease --latest=false --notes "$notes"
+          else
+            gh release create test-build-mac WeathaDock.dmg --repo "$REPO" --target "$SHA" --prerelease --latest=false \
+              --title "Mac test build" --notes "$notes"
+          fi
+          echo "Mac test build: https://github.com/$REPO/releases/download/test-build-mac/WeathaDock.dmg"
+  # Adds the Mac app to the release the publish job made. A failure here leaves the Windows
+  # release as it is; installed Mac copies look again within six hours.
+  publish-mac:
+    needs: [publish, mac]
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.mac.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: WeathaDock-mac
+          path: mac
+      - name: Add the Mac app to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          file=$(basename "$(ls mac/*.app.tar.gz)")
+          version=${file#WeathaDock_}; version=${version%_aarch64.app.tar.gz}
+          have=$(gh release view "v$version" --repo "$REPO" --json assets --jq '.assets[].name')
+          for f in mac/*; do
+            # what a release already offers is never swapped for another build
+            grep -qxF "$(basename "$f")" <<< "$have" || gh release upload "v$version" "$f" --repo "$REPO"
+          done
   # Every pull request's installer that passed the checks above becomes the one "test build",
   # a pre-release the owner can download straight away. Installed copies never see it: they
   # update only to the latest full release, which a pre-release never is. Like publish, this job

@@ -3,7 +3,14 @@
   'use strict';
   var U = window.SkyUI, I = window.SkyIcons, esc = U.esc;
   var $ = function (id) { return document.getElementById(id); };
+  var MAC = document.documentElement.dataset.platform === 'darwin';
   var SECTIONS = ['overview', 'hourly', 'daily', 'alerts', 'widget', 'settings'];
+  /* no desktop widget on a Mac, so nothing to customize */
+  if (MAC) {
+    SECTIONS.splice(SECTIONS.indexOf('widget'), 1);
+    document.querySelector('.nav-i[data-sec="widget"]').hidden = true;
+    document.querySelectorAll('[data-desktop-only]').forEach(function (el) { el.dataset.winOnly = ''; });
+  }
   var state = null, settings = null, current = 'overview';
   var places = { locations: [], activeZip: null }, update = null, refreshing = false;
   var openDays = null;            // Set of expanded daily dates
@@ -578,16 +585,34 @@
 
   function setStatus(kind, html) { zipStatus.className = 'inline-status' + (kind ? ' is-' + kind : ''); zipStatus.innerHTML = html || ZIP_HINT; }
 
+  /* which places take turns in the menu bar, or on the taskbar while the weather shows there */
+  function turns() { return (settings && settings.rotate) || []; }
   function renderPlaces() {
-    var ls = places.locations || [];
+    var ls = places.locations || [], rot = turns();
+    var canTurn = ls.length > 1 && settings && (MAC || settings.placement === 'taskbar' || settings.coveredMode === 'taskbar');
+    var where = MAC ? 'in the menu bar' : 'on the taskbar';
+    var focus = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.turn;
     $('loc-list').innerHTML = ls.map(function (p) {
       var on = p.zip === places.activeZip;
       return '<div class="loc-row"><button class="loc-pick" role="radio" aria-checked="' + on + '" data-zip="' + esc(p.zip) + '"><i class="loc-radio"></i><span><div class="loc-name">' + esc(p.city) + ', ' + esc(p.state) + '</div><div class="loc-zip">' + esc(p.zip) + '</div></span></button>' +
-        (on ? '<span class="loc-tag">Showing now</span>' : '') +
+        (on ? '<span class="loc-tag">' + (rot.length > 1 ? 'Selected' : 'Showing now') + '</span>' : '') +
+        (canTurn ? '<button class="loc-turn" data-turn="' + esc(p.zip) + '" aria-pressed="' + (rot.indexOf(p.zip) >= 0) + '" aria-label="Rotate ' + esc(p.city) + ' ' + where + '">' + I.gl('refresh') + 'Rotate</button>' : '') +
         (ls.length > 1 ? '<button class="loc-del" data-del="' + esc(p.zip) + '" aria-label="Remove ' + esc(p.city) + ', ' + esc(p.state) + '" title="Remove">' + I.gl('trash') + '</button>' : '') + '</div>';
     }).join('');
+    $('loc-note').hidden = !canTurn;
+    $('loc-note').textContent = rot.length > 1 ? 'The ' + rot.length + ' places marked Rotate take turns ' + where + ', 10 seconds each.'
+      : rot.length ? 'Mark one more place to start rotating ' + where + '.'
+      : 'Mark two or more places with Rotate to have them take turns ' + where + '.';
+    var again = focus && $('loc-list').querySelector('[data-turn="' + focus + '"]');
+    if (again) again.focus();
   }
   $('loc-list').addEventListener('click', function (e) {
+    var t = e.target.closest('[data-turn]');
+    if (t) {
+      var rot = turns(), zip = t.dataset.turn;
+      patch({ rotate: rot.indexOf(zip) >= 0 ? rot.filter(function (z) { return z !== zip; }) : rot.concat(zip) });
+      return;
+    }
     var d = e.target.closest('[data-del]');
     if (d) { Promise.resolve(window.sky.removeLocation(d.dataset.del)).catch(function () {}); return; }
     var p = e.target.closest('.loc-pick');
@@ -597,6 +622,7 @@
   function applySettings() {
     var s = settings;
     if (!s) return;
+    renderPlaces();
     document.querySelectorAll('[data-set]').forEach(function (b) { b.setAttribute('aria-checked', s[b.dataset.set] ? 'true' : 'false'); });
     document.querySelectorAll('[data-seg]').forEach(function (g) {
       g.querySelectorAll('button').forEach(function (b) { var on = String(s[g.dataset.seg]) === b.dataset.val; b.setAttribute('aria-checked', on ? 'true' : 'false'); b.tabIndex = on ? 0 : -1; });

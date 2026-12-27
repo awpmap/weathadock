@@ -3,7 +3,8 @@
 
 use serde_json::{json, Map, Value};
 
-const PUBLIC_KEYS: [&str; 16] = [
+const PUBLIC_KEYS: [&str; 17] = [
+    "rotate",
     "glass", "layout", "widget", "widgetSet", "lockPosition", "snapToEdges", "widgetOnTop", "widgetOpacity",
     "coveredMode", "placement", "taskbar", "showWidget", "launchAtLogin", "alertNotifications", "refreshMinutes", "zip",
 ];
@@ -28,6 +29,7 @@ pub fn defaults() -> Value {
     json!({
         "version": 3,
         "locations": [], "activeZip": null,
+        "rotate": [],               // zips of the places that take turns on the taskbar or in the menu bar
         "glass": "none",            // widget style: none (fully transparent) | clear (tinted) | frosted
         "layout": "full",           // preset the widget started from, or "custom"
         "widget": widget_defaults(),
@@ -114,6 +116,11 @@ pub fn sanitize_patch(patch: &Value, current: &Value) -> Map<String, Value> {
             out.insert("layout".into(), json!(s));
         }
     }
+    if let Some(list) = patch["rotate"].as_array() {
+        // Only places that are in the list, each once, in the order of the list.
+        let known = current["locations"].as_array().into_iter().flatten().map(|l| &l["zip"]);
+        out.insert("rotate".into(), json!(known.filter(|zip| list.contains(zip)).collect::<Vec<_>>()));
+    }
     if patch["taskbar"].is_object() {
         out.insert("taskbar".into(), sanitize_taskbar(&patch["taskbar"], &current["taskbar"]));
     }
@@ -172,7 +179,7 @@ pub fn load(stored: Option<Value>) -> Value {
     let clean = sanitize_patch(&data.clone(), &data);
     let fallback = defaults();
     for key in ["glass", "coveredMode", "placement", "refreshMinutes", "showWidget", "launchAtLogin", "alertNotifications",
-        "lockPosition", "snapToEdges", "widgetOnTop", "widgetOpacity", "layout"] {
+        "lockPosition", "snapToEdges", "widgetOnTop", "widgetOpacity", "layout", "rotate"] {
         data[key] = clean.get(key).cloned().unwrap_or_else(|| fallback[key].clone());
     }
     if !data["notifiedAlerts"].is_array() {
@@ -225,6 +232,16 @@ mod tests {
         assert_eq!(d["widgetSet"], false);
         assert!(d.get("location").is_none());
         assert_eq!(public_locations(&d)["locations"][0]["city"], "Springfield");
+    }
+
+    #[test]
+    fn rotates_only_known_places() {
+        let place = |zip: &str| json!({ "zip": zip, "city": "Springfield", "state": "IL", "lat": 1.0, "lon": 2.0 });
+        let d = load(Some(json!({ "locations": [place("62701"), place("62702")], "rotate": ["62702", "10001", "62701", 5] })));
+        assert_eq!(d["rotate"], json!(["62701", "62702"]));
+        assert_eq!(sanitize_patch(&json!({ "rotate": ["62702"] }), &d)["rotate"], json!(["62702"]));
+        assert_eq!(load(Some(json!({ "rotate": "all" })))["rotate"], json!([]));
+        assert_eq!(public_settings(&d)["rotate"], json!(["62701", "62702"]));
     }
 
     #[test]

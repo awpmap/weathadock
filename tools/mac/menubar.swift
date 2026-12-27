@@ -1,0 +1,16 @@
+// Prints where WeathaDock's menu bar item is and fails unless it is right beside Now Playing.
+import CoreGraphics
+import Foundation
+
+var items: [String: (Double, Double)] = [:]
+let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+for w in windows where (w["kCGWindowLayer"] as? Int) == 25 {
+  guard let b = w["kCGWindowBounds"] as? [String: Double], let name = w["kCGWindowName"] as? String else { continue }
+  items[name] = (b["X"] ?? 0, b["Width"] ?? 0)
+}
+guard let ours = items["WeathaDock"], let playing = items["NowPlaying"] else {
+  print("not found among", items)
+  exit(1)
+}
+print("WeathaDock at \(ours.0), \(ours.1) wide; Now Playing at \(playing.0), \(playing.1) wide")
+exit(abs(playing.0 + playing.1 - ours.0) < 2 ? 0 : 1)

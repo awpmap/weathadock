@@ -413,3 +413,15 @@ What main guarantees, and what the pages must keep to:
 - **Where:** the docked strip shows it under the alert's name (it stays when room is short; the
   name is cut first), the tray tooltip and the notification add it, and the detail window shows
   it on the overview banner and as an "Expected" chip on the alert.
+
+## Revision 9: places that take turns, and the Mac
+
+- `Settings.rotate: string[]`: ZIP codes of saved places that take turns on the taskbar strip or in
+  the Mac's menu bar, 10 seconds each (`crates/core/src/bar.rs`). Fewer than two: no rotation, the
+  selected place shows. The rest of the app always shows the selected place.
+- `sky.getBar()` / `sky.onBar(cb)` give the strip `{ label, state }`. `label` is the place's name
+  while places take turns (its ZIP code when two of them share a town's name), otherwise null.
+  `pill.html` uses this instead of `getState` / `onState`. Clicking the strip selects the place shown.
+- On a Mac (`data-platform="darwin"`) only `detail.html` and `setup.html` exist. The menu bar item
+  is native (`src-tauri/src/macos.rs`). The system draws the window buttons at the top left, so
+  `.winctl` is hidden. `data-mac-only` and `data-win-only` mark what belongs to one system.

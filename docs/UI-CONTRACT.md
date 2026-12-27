@@ -327,10 +327,10 @@ pixels available (0 when the taskbar has no free stretch, in which case the pill
 the tray) and whether the taskbar is light. `Settings.taskbar = { condition, highLow, hint: boolean, hours: 0|2|4|6 }`
 chooses what the strip shows; patch it as a whole object. The pill drops hours, then the hint, then the words to fit.
 
-## Revision 6: mouse battery
+## Revision 6: mouse battery (removed)
 
-`Settings.mouseBattery: boolean` (default off). `sky.getBattery()` / `sky.onBattery(cb)` give
-`{ tier: 'good'|'mid'|'low'|'urgent', label, charging, low, urgent, stale, age } | null` (bands instead of a percentage since 1.1.14: good above 50, mid 26 to 50, low 8 to 25, urgent below 8; low was 8 to 20 until 1.1.24) (`stale` with `age` text such as "12 min ago" once the mouse has not answered for three minutes; `sky.getBatteryLog()` gives the last checks as copyable text), read from a Logitech wireless mouse over HID++ (see `hidpp.rs`).
+The mouse battery level was removed in 1.1.29, with `Settings.mouseBattery`, `sky.getBattery()`,
+`sky.getBatteryLog()` and `sky.onBattery()`.
 
 ## Revision 7: a state that follows the clock
 

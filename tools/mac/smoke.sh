@@ -8,8 +8,8 @@ dir="$HOME/Library/Application Support/app.weathadock.desktop"
 log=/tmp/weathadock.log
 swiftc -o /tmp/menubar "$(dirname "$0")/menubar.swift" || exit 1
 
-shot() { # name, [menu bar only]
-  screencapture -x /tmp/s.png
+shot() { # name, [menu bar only], [a capture taken before]
+  if [ -n "${3:-}" ]; then cp "$3" /tmp/s.png; else screencapture -x /tmp/s.png; fi
   local w; w=$(sips -g pixelWidth /tmp/s.png | awk '/pixelWidth/ {print $2}')
   if [ "${2:-}" = bar ]; then sips -c 60 "$w" --cropOffset 1 1 /tmp/s.png --out /tmp/c.png >/dev/null
   else sips -s format jpeg -s formatOptions 80 /tmp/s.png --out /tmp/c.png >/dev/null; fi
@@ -79,7 +79,8 @@ cache = json.load(open(sys.argv[1]))
 cache["60601"]["alerts"] = [{"id": "test", "event": "Winter Storm Warning", "severity": "Severe", "amount": "Snow 4–8 in", "replaces": [], "headline": "", "description": "", "instruction": "", "onset": None, "ends": None, "expires": None}]
 json.dump(cache, open(sys.argv[1], "w"))
 PY
-start; for i in 1 2 3; do sleep 0.7; shot "alert$i" bar; done
+start; for i in 1 2 3 4 5 6 7 8; do sleep 0.3; screencapture -x /tmp/alert$i.png; done
+for i in 1 2 3 4 5 6 7 8; do shot "alert$i" bar /tmp/alert$i.png; done
 stop
 [ -s "$dir/crash.log" ] && fail "The app reported a crash."
 grep -v '^now:' $log | cut -c1-200 | tail -60

@@ -1646,7 +1646,7 @@ fn get_bar(app: AppHandle) -> Value {
 fn get_notices_blocked() -> bool {
     #[cfg(target_os = "macos")]
     {
-        macos::ask_to_notify(); // it may have been changed since; the answer follows as an event
+        macos::check_notifications(); // it may have been changed since; the answer follows as an event
         macos::notifications_blocked()
     }
     #[cfg(not(target_os = "macos"))]

@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::OnceLock;
 
@@ -11,8 +12,8 @@ use objc2::{define_class, msg_send, AllocAnyThread, MainThreadMarker, MainThread
 use objc2_app_kit::{NSAttributedStringNSStringDrawing, NSCellImagePosition, NSColor, NSImage, NSImageSymbolConfiguration, NSRunningApplication, NSStatusBarButton, NSVariableStatusItemLength};
 use objc2_foundation::{NSBundle, NSError, NSString, NSUserDefaults};
 use objc2_user_notifications::{
-    UNAuthorizationOptions, UNMutableNotificationContent, UNNotification, UNNotificationPresentationOptions, UNNotificationRequest,
-    UNNotificationResponse, UNNotificationSound, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
+    UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent, UNNotification, UNNotificationPresentationOptions, UNNotificationRequest,
+    UNNotificationResponse, UNNotificationSettings, UNNotificationSound, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
 };
 use tauri::tray::TrayIcon;
 use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
@@ -161,19 +162,30 @@ pub fn notifications_blocked() -> bool {
     BLOCKED.load(Ordering::Relaxed)
 }
 
-/// Ask for permission to notify. macOS asks the person once and remembers the answer, so later
-/// calls only find out what it is.
+/// Ask for permission to notify. macOS asks the person once and remembers the answer.
 pub fn ask_to_notify() {
     let Some(center) = center() else { return };
     let done = block2::RcBlock::new(|granted: Bool, error: *mut NSError| {
         let why = unsafe { error.as_ref() }.map(|e| e.localizedDescription().to_string()).unwrap_or_default();
         crate::trace(format!("notifications allowed: {} {why}", granted.as_bool()));
-        BLOCKED.store(!granted.as_bool(), Ordering::Relaxed);
-        if let Some(app) = APP.get() {
-            let _ = app.emit("sky:noticesBlocked", !granted.as_bool());
-        }
+        check_notifications();
     });
     center.requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound, &done);
+}
+
+/// Find out whether the person has said no, and tell the windows. This only looks: asking again
+/// while macOS still waits for the answer could take its question off the screen.
+pub fn check_notifications() {
+    let Some(center) = center() else { return };
+    let done = block2::RcBlock::new(|settings: NonNull<UNNotificationSettings>| {
+        let blocked = unsafe { settings.as_ref() }.authorizationStatus() == UNAuthorizationStatus::Denied;
+        crate::trace(format!("notifications blocked: {blocked}"));
+        BLOCKED.store(blocked, Ordering::Relaxed);
+        if let Some(app) = APP.get() {
+            let _ = app.emit("sky:noticesBlocked", blocked);
+        }
+    });
+    center.getNotificationSettingsWithCompletionHandler(&done);
 }
 
 pub fn notify(id: &str, zip: &str, title: &str, body: &str) {

@@ -12,6 +12,9 @@ jobs:
     resource_class: m4pro.medium
     steps:
       - checkout
+      - run:
+          name: Allow screenshots and Finder
+          command: bash tools/mac/allow.sh
       - setup-node:
           with:
             node-version: "22"

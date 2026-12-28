@@ -80,6 +80,10 @@ stop
 settings "{\"locations\":[$one],\"activeZip\":\"60601\",\"launchAtLogin\":false}"
 start; sleep 15; shot single bar
 /tmp/menubar || fail "The weather is not left of the play button."
+# Menus that need the room: hours go, the weather stays. Then all the hours come back.
+swiftc -o /tmp/crowd "$(dirname "$0")/crowd.swift" || exit 1
+/tmp/crowd 9 & sleep 6; shot crowded bar; crowded=$(/tmp/menubar) || { grep 'menu bar:' $log | tail; fail "The menus of an app pushed the weather out: $crowded"; }
+wait; sleep 3; echo "CROWDED $crowded; afterwards $(/tmp/menubar)"; grep 'no room' $log
 pgrep -x WeathaDock >/dev/null || fail "The app stopped."
 stop
 

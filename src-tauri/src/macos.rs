@@ -1,10 +1,13 @@
 //! macOS only: the weather in the menu bar, notifications, and settling into Applications.
 
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, NSObject, NSObjectProtocol, ProtocolObject};
@@ -12,9 +15,10 @@ use objc2::{define_class, msg_send, AllocAnyThread, MainThreadMarker, MainThread
 use objc2_app_kit::{
     NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSAttributedStringNSStringDrawing, NSBezierPath, NSCellImagePosition, NSColor, NSFont, NSFontAttributeName,
     NSFontWeightMedium, NSFontWeightRegular, NSFontWeightSemibold, NSForegroundColorAttributeName, NSImage, NSImageCacheMode, NSImageSymbolConfiguration, NSRunningApplication,
-    NSScreen, NSStatusBarButton, NSVariableStatusItemLength,
+    NSScreen, NSStatusBarButton, NSStatusItem, NSVariableStatusItemLength, NSWindowDidChangeOcclusionStateNotification, NSWindowOcclusionState, NSWorkspace,
+    NSWorkspaceDidActivateApplicationNotification,
 };
-use objc2_foundation::{NSArray, NSAttributedString, NSBundle, NSDictionary, NSError, NSPoint, NSRect, NSSize, NSString, NSUserDefaults};
+use objc2_foundation::{NSArray, NSAttributedString, NSBundle, NSDictionary, NSError, NSNotification, NSNotificationCenter, NSNumber, NSPoint, NSRect, NSSize, NSString, NSUserDefaults};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent, UNNotification, UNNotificationPresentationOptions, UNNotificationRequest,
     UNNotificationResponse, UNNotificationSettings, UNNotificationSound, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
@@ -117,7 +121,9 @@ impl Part {
             Some(severe) => vec![NSColor::whiteColor(), if severe { NSColor::systemRedColor() } else { NSColor::systemOrangeColor() }],
             None => vec![ink.clone()],
         };
-        let text = words(&item.text, &NSFont::menuBarFontOfSize(0.0), ink);
+        // macOS draws its own text in the bar a little heavier than the same font looks in a picture.
+        let font = NSFont::systemFontOfSize_weight(NSFont::menuBarFontOfSize(0.0).pointSize(), unsafe { NSFontWeightMedium });
+        let text = words(&item.text, &font, ink);
         let low = (STRIP_HEIGHT - text.size().height) / 2.0;
         Part { symbol: painted(item.symbol, 14.0, &colors), lines: vec![(text, low)] }
     }
@@ -185,7 +191,7 @@ fn strip(item: &Item, lead: f64, cell: f64, count: usize) -> Retained<NSImage> {
 /// The width the item may take. macOS leaves an item out altogether when the menus of the app in
 /// front and the other items leave no room for it, so on a small screen there are fewer hours.
 fn room(mtm: MainThreadMarker) -> f64 {
-    NSScreen::screens(mtm).iter().map(|s| s.frame().size.width / if s.safeAreaInsets().top > 0.0 { 5.0 } else { 3.0 }).fold(f64::INFINITY, f64::min)
+    NSScreen::screens(mtm).iter().map(|s| s.frame().size.width * if s.safeAreaInsets().top > 0.0 { 0.2 } else { 0.36 }).fold(f64::INFINITY, f64::min)
 }
 
 /// Draws `item` with its hours and returns the width, or nothing if there is no hour to show.
@@ -195,7 +201,8 @@ fn draw_strip(button: &NSStatusBarButton, item: &Item, turns: &[Item], mtm: Main
     let lead = all().map(|i| Part::lead(i, &ink).width()).fold(0.0, f64::max).ceil();
     let cell = all().flat_map(|i| &i.hours).map(|h| Part::hour(h, &ink).width()).fold(0.0, f64::max).ceil() + HOUR_GAP;
     let fits = ((room(mtm) - lead - 2.0 * LINE_GAP) / cell).max(0.0) as usize;
-    let count = all().map(|i| i.hours.len()).max().unwrap_or(0).min(fits);
+    let count = all().map(|i| i.hours.len()).max().unwrap_or(0).min(fits).min(MOST.get());
+    SHOWN.set(count);
     if count == 0 {
         return None;
     }
@@ -208,6 +215,112 @@ fn draw_strip(button: &NSStatusBarButton, item: &Item, turns: &[Item], mtm: Main
     Some(image.size().width + ITEM_GAPS)
 }
 
+thread_local! {
+    // Used on the main thread only.
+    /// What the item shows: the reading, and those of the places that take turns.
+    static READING: RefCell<Option<(Item, Vec<Item>)>> = const { RefCell::new(None) };
+    /// How many hours the app in front leaves room for, and how many are drawn.
+    static MOST: Cell<usize> = const { Cell::new(usize::MAX) };
+    static SHOWN: Cell<usize> = const { Cell::new(0) };
+    /// The app in front, and what was found to fit beside the menus of the apps so far.
+    static FRONT: RefCell<String> = const { RefCell::new(String::new()) };
+    static FITS: RefCell<HashMap<String, (usize, Instant)>> = RefCell::new(HashMap::new());
+}
+/// How long to go by what fitted beside an app's menus before trying all the hours again.
+const FITS_FOR: Duration = Duration::from_secs(30 * 60);
+
+/// macOS takes an item out of the menu bar when the menus of the app in front need its room. The
+/// weather is there to be seen always, so it then gives up hours until it is back.
+pub fn watch_room(app: &AppHandle) {
+    let Some(tray) = app.tray_by_id("main") else { return };
+    let handle = app.clone();
+    let _ = tray.with_inner_tray_icon(move |tray| {
+        let window = tray.ns_status_item().zip(MainThreadMarker::new()).and_then(|(s, mtm)| s.button(mtm)?.window());
+        let Some(window) = window else { return };
+        let app = handle.clone();
+        let covered = block2::RcBlock::new(move |_: NonNull<NSNotification>| check_room(&app));
+        let app = handle.clone();
+        let switched = block2::RcBlock::new(move |_: NonNull<NSNotification>| {
+            let front = NSWorkspace::sharedWorkspace().frontmostApplication().and_then(|a| a.bundleIdentifier()).map(|b| b.to_string()).unwrap_or_default();
+            let fits = FITS.with_borrow(|f| f.get(&front).filter(|(_, at)| at.elapsed() < FITS_FOR).map(|(n, _)| *n)).unwrap_or(usize::MAX);
+            FRONT.set(front);
+            if MOST.replace(fits) != fits {
+                redraw(&app);
+            }
+            check_room(&app);
+        });
+        unsafe {
+            // Both observers stay for as long as the app runs.
+            let _ = NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(Some(NSWindowDidChangeOcclusionStateNotification), Some(&window), None, &covered);
+            let _ = NSWorkspace::sharedWorkspace().notificationCenter().addObserverForName_object_queue_usingBlock(Some(NSWorkspaceDidActivateApplicationNotification), None, None, &switched);
+        }
+    });
+}
+
+/// Once the menu bar has settled, see whether the item is still there; if not, drop two hours and
+/// look again.
+fn check_room(app: &AppHandle) {
+    static WAITING: AtomicBool = AtomicBool::new(false);
+    if WAITING.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            WAITING.store(false, Ordering::Relaxed);
+            let count = SHOWN.get();
+            if count == 0 || !left_out(&handle) {
+                return;
+            }
+            let fewer = count.saturating_sub(2);
+            crate::trace(format!("menu bar: no room for {count} hours beside {}", FRONT.with_borrow(|f| f.clone())));
+            MOST.set(fewer);
+            FITS.with_borrow_mut(|f| f.insert(FRONT.with_borrow(|f| f.clone()), (fewer, Instant::now())));
+            redraw(&handle);
+            check_room(&handle);
+        });
+    });
+}
+
+/// The item is missing from a menu bar that is itself on the screen (it is not in full screen).
+fn left_out(app: &AppHandle) -> bool {
+    use objc2_core_graphics::{CGWindowListCopyWindowInfo, CGWindowListOption};
+    let seen = app.tray_by_id("main").and_then(|tray| {
+        tray.with_inner_tray_icon(|tray| {
+            let window = tray.ns_status_item()?.button(MainThreadMarker::new()?)?.window()?;
+            Some(window.occlusionState().contains(NSWindowOcclusionState::Visible))
+        }).ok().flatten()
+    });
+    if seen != Some(false) {
+        return false;
+    }
+    const STATUS_ITEMS: i64 = 25; // the window level of everything at the right of the menu bar
+    let Some(windows) = CGWindowListCopyWindowInfo(CGWindowListOption::OptionOnScreenOnly, 0) else { return false };
+    // A CFArray of CFDictionary is an NSArray of NSDictionary.
+    let windows: &NSArray<NSDictionary<NSString, AnyObject>> = unsafe { &*(&raw const *windows).cast() };
+    let layer = NSString::from_str("kCGWindowLayer");
+    windows.iter().any(|w| w.objectForKey(&layer).and_then(|l| l.downcast::<NSNumber>().ok()).is_some_and(|n| n.as_i64() == STATUS_ITEMS))
+}
+
+/// Draw the last reading again, with the hours there is room for now.
+fn redraw(app: &AppHandle) {
+    let Some(tray) = app.tray_by_id("main") else { return };
+    let _ = tray.with_inner_tray_icon(|tray| {
+        let (Some(status), Some(mtm)) = (tray.ns_status_item(), MainThreadMarker::new()) else { return };
+        render(&status, mtm);
+    });
+    refit(&tray);
+}
+
+/// Setting the tooltip makes the library fit the area that takes the clicks to the item's width.
+fn refit(tray: &TrayIcon) {
+    let tooltip = TOOLTIP.lock().unwrap().clone();
+    let _ = tray.set_tooltip(Some(tooltip));
+}
+static TOOLTIP: Mutex<String> = Mutex::new(String::new());
+
 /// Show `item`. While several places take turns, `turns` holds what each of them shows: the item
 /// keeps the width of the widest, so its neighbors stay where they are at every change.
 pub fn show_item(tray: &TrayIcon, number: u64, item: Item, turns: Vec<Item>, tooltip: String) {
@@ -218,22 +331,30 @@ pub fn show_item(tray: &TrayIcon, number: u64, item: Item, turns: Vec<Item>, too
             return;
         }
         let (Some(status), Some(mtm)) = (tray.ns_status_item(), MainThreadMarker::new()) else { return };
-        let Some(button) = status.button(mtm) else { return };
-        if let Some(width) = draw_strip(&button, &item, &turns, mtm) {
+        READING.set(Some((item, turns)));
+        render(&status, mtm);
+    });
+    *TOOLTIP.lock().unwrap() = tooltip;
+    refit(tray);
+}
+
+fn render(status: &NSStatusItem, mtm: MainThreadMarker) {
+    let Some(button) = status.button(mtm) else { return };
+    READING.with_borrow(|reading| {
+        let Some((item, turns)) = reading else { return };
+        if let Some(width) = draw_strip(&button, item, turns, mtm) {
             crate::trace(format!("menu bar: {:?} {:?} width={width:.0}", item.symbol, item.text));
             status.setLength(width);
             return;
         }
         let mut widest: f64 = 0.0;
-        for turn in &turns {
+        for turn in turns {
             widest = widest.max(draw(&button, turn));
         }
-        let needs = draw(&button, &item);
+        let needs = draw(&button, item);
         crate::trace(format!("menu bar: {:?} {:?} needs={needs:.0} widest={widest:.0}", item.symbol, item.text));
         status.setLength(if widest > 0.0 { widest.ceil() } else { NSVariableStatusItemLength });
     });
-    // Setting this also makes the library fit the area that takes the clicks to the new width.
-    let _ = tray.set_tooltip(Some(tooltip));
 }
 
 /// Keyboard shortcuts for the app's windows; macOS takes them from a menu even though an app

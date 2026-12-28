@@ -424,5 +424,6 @@ What main guarantees, and what the pages must keep to:
   `pill.html` uses this instead of `getState` / `onState`. Clicking the strip selects the place shown.
 - On a Mac (`data-platform="darwin"`) only `detail.html` and `setup.html` exist. The menu bar item
   is native (`src-tauri/src/macos.rs`). `Settings.menuBarHours` (0, 4, 6 or 8) is how many upcoming
-  hours it shows, as far as a third of the screen's width allows. The system draws the window buttons at the top left, so
+  hours it shows, as far as about a third of the screen's
+  width and the menus of the app in front allow. The system draws the window buttons at the top left, so
   `.winctl` is hidden. `data-mac-only` and `data-win-only` mark what belongs to one system.

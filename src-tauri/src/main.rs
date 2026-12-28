@@ -795,6 +795,8 @@ fn create_tray(app: &AppHandle) -> tauri::Result<()> {
     let _tray = builder.build(app)?;
     #[cfg(target_os = "macos")]
     macos::place_item(&_tray);
+    #[cfg(target_os = "macos")]
+    macos::watch_room(app);
     Ok(())
 }
 

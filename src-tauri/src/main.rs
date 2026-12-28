@@ -990,7 +990,7 @@ fn sync_pill_now(app: &AppHandle) {
                 .title("WeathaDock taskbar")
                 .inner_size(180.0, 48.0)
                 .decorations(false)
-                        .resizable(false)
+                .resizable(false)
                 .maximizable(false)
                 .minimizable(false)
                 .skip_taskbar(true)

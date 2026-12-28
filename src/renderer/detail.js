@@ -10,6 +10,12 @@
     SECTIONS.splice(SECTIONS.indexOf('widget'), 1);
     document.querySelector('.nav-i[data-sec="widget"]').hidden = true;
     document.querySelectorAll('[data-desktop-only]').forEach(function (el) { el.dataset.winOnly = ''; });
+    /* the menu bar has the same choices as the taskbar strip */
+    document.querySelectorAll('[data-taskbar-only]').forEach(function (el) {
+      $('menubar-card').appendChild(el);
+      el.querySelectorAll('[aria-label]').forEach(function (b) { b.setAttribute('aria-label', b.getAttribute('aria-label').replace('on the taskbar', 'in the menu bar')); });
+    });
+    $('tb-hours-sub').textContent = 'Upcoming hours, as many as there is room for.';
   }
   var state = null, settings = null, current = 'overview';
   var places = { locations: [], activeZip: null }, update = null, refreshing = false;
@@ -638,10 +644,10 @@
       ? 'Docked at the left end of the taskbar. Best with centered taskbar icons.'
       : 'A widget on your desktop.';
     document.querySelectorAll('[data-desktop-only]').forEach(function (r) { r.hidden = docked; });
-    document.querySelectorAll('[data-taskbar-only]').forEach(function (r) { r.hidden = !docked; });
+    document.querySelectorAll('[data-taskbar-only]').forEach(function (r) { r.hidden = !docked && !MAC; });
     var tb = s.taskbar || {};
     document.querySelectorAll('[data-tb]').forEach(function (b) { b.setAttribute('aria-checked', tb[b.dataset.tb] !== false ? 'true' : 'false'); });
-    document.querySelectorAll('[data-tb-hours] button').forEach(function (b) { var on = String(tb.hours == null ? 4 : tb.hours) === b.dataset.val; b.setAttribute('aria-checked', on ? 'true' : 'false'); b.tabIndex = on ? 0 : -1; });
+    document.querySelectorAll('[data-tb-hours] button').forEach(function (b) { var on = String(tb.hours == null ? 8 : tb.hours) === b.dataset.val; b.setAttribute('aria-checked', on ? 'true' : 'false'); b.tabIndex = on ? 0 : -1; });
     $('covered-sub').textContent = s.coveredMode === 'taskbar'
       ? 'A small weather pill appears on the taskbar.'
       : 'The tray icon shows the current temperature.';

@@ -346,7 +346,7 @@
     glass: gp === 'clear' || gp === 'frosted' ? gp : 'none',
     layout: startPreset ? startPreset.id : 'full',
     widget: startPreset ? clone(startPreset.widget) : null,
-    taskbar: { condition: true, highLow: true, hint: true, hours: Number(params.get('hours') || 4) }, coveredMode: 'tray', placement: params.get('placement') === 'taskbar' ? 'taskbar' : 'desktop', showWidget: true, launchAtLogin: true, alertNotifications: true, refreshMinutes: 10, menuBarHours: 8,
+    taskbar: { condition: true, highLow: true, hint: true, hours: Number(params.get('hours') || 8) }, coveredMode: 'tray', placement: params.get('placement') === 'taskbar' ? 'taskbar' : 'desktop', showWidget: true, launchAtLogin: true, alertNotifications: true, refreshMinutes: 10,
     rotate: params.get('rotate') === '1' ? ['62701', '80202'] : [],
     lockPosition: params.get('lock') === '1', snapToEdges: true, widgetOnTop: false, widgetOpacity: 100
   };

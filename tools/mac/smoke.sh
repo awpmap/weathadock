@@ -94,7 +94,15 @@ grep 'no room.*test.crowd' $log || fail "The menus of the test app did not crowd
 pgrep -x WeathaDock >/dev/null || fail "The app stopped."
 stop
 
-# The hours turned off.
+# Every word that can be switched on.
+settings "{\"locations\":[$one,$two],\"activeZip\":\"60601\",\"rotate\":[\"60601\",\"80202\"],\"launchAtLogin\":false,\"taskbar\":{\"condition\":true,\"highLow\":true,\"hint\":true,\"hours\":8}}"
+start; sleep 15; shot words-turns bar; /tmp/menubar || fail "With the words, the weather is not left of the play button."
+stop; settings "{\"locations\":[$one],\"activeZip\":\"60601\",\"launchAtLogin\":false,\"taskbar\":{\"condition\":true,\"highLow\":true,\"hint\":true,\"hours\":8}}"
+start; sleep 10; shot words bar; /tmp/menubar || fail "With the words, the weather is not left of the play button."
+grep -q 'words=true' $log || fail "The words are missing."
+stop
+
+# The hours turned off, with the setting of the first versions.
 settings "{\"locations\":[$one],\"activeZip\":\"60601\",\"launchAtLogin\":false,\"menuBarHours\":0}"
 start; sleep 10; shot single-off bar
 /tmp/menubar || fail "Without the hours, the weather is not left of the play button."

@@ -1,0 +1,80 @@
+# Builds and tests the Mac app. The Windows app and the releases are built by GitHub Actions.
+version: 2.1
+
+functions:
+  setup-node: github.com/circleci-functions/setup-node@v0.7.0
+  setup-rust: github.com/circleci-functions/setup-rust@v0.2.0
+
+commands:
+  # Into the log as base64, between SHOT-<name>-BEGIN and -END, for those who can only read that.
+  screenshots:
+    parameters:
+      of: {type: string}
+      files: {type: string}
+    steps:
+      - run:
+          name: Screenshots, << parameters.of >>
+          when: always
+          command: |
+            cd /tmp/shots
+            for f in << parameters.files >>; do
+              [ -f "$f" ] || continue
+              c=$f
+              if [ "${f##*.}" = jpg ]; then c=/tmp/small.jpg; sips -Z 1300 -s format jpeg -s formatOptions 55 "$f" --out $c >/dev/null; fi
+              echo "SHOT-${f%.*}-BEGIN"; base64 -i $c | fold -w 4000; echo "SHOT-${f%.*}-END"
+            done
+
+jobs:
+  mac:
+    macos:
+      xcode: 26.5.0
+    resource_class: m4pro.medium
+    steps:
+      - checkout
+      - run:
+          name: Allow screenshots and Finder
+          command: bash tools/mac/allow.sh
+      - setup-node:
+          with:
+            node-version: "22"
+      - setup-rust:
+          with:
+            toolchain: stable
+      - run: sw_vers && npm ci
+      # CI is off because the bundler skips the disk image's layout where it is on.
+      - run:
+          name: Build
+          command: CI=false npm run build
+          no_output_timeout: 20m
+      - run:
+          name: Collect the disk image and the update package
+          command: |
+            version=$(jq -r .version src-tauri/tauri.conf.json)
+            mkdir -p mac
+            cp target/release/bundle/dmg/*.dmg mac/
+            COPYFILE_DISABLE=1 tar -czf "mac/WeathaDock_${version}_aarch64.app.tar.gz" -C target/release/bundle/macos WeathaDock.app
+            codesign --verify --deep --strict --verbose=2 target/release/bundle/macos/WeathaDock.app
+            ls -l mac target/release/bundle/macos/WeathaDock.app/Contents/MacOS
+      - store_artifacts:
+          path: mac
+          destination: mac
+      - run:
+          name: Check that an update unpacks and takes the app's place
+          command: WEATHADOCK_TEST_ARCHIVE="$(ls "$PWD"/mac/*.app.tar.gz)" cargo test --release --locked -p weathadock
+      - run:
+          name: Smoke test
+          command: SHOTS=/tmp/shots bash tools/mac/smoke.sh mac/*.dmg
+      - store_artifacts:
+          path: /tmp/shots
+          destination: shots
+      - screenshots: {of: menu bar, files: "*.png"}
+      - screenshots: {of: disk image and setup, files: dmg.jpg setup.jpg setup-zip.jpg setup-done.jpg failure.jpg}
+      - screenshots: {of: windows, files: menu.jpg window.jpg settings.jpg}
+      - screenshots: {of: notices, files: notification.jpg closed.jpg}
+
+workflows:
+  mac:
+    # Started by hand for the branch to test, which spares the free plan's monthly allowance.
+    when: pipeline.trigger_source == "api"
+    jobs:
+      - mac

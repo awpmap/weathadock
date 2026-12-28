@@ -3,7 +3,8 @@
 
 use serde_json::{json, Map, Value};
 
-const PUBLIC_KEYS: [&str; 16] = [
+const PUBLIC_KEYS: [&str; 18] = [
+    "rotate", "menuBarHours",
     "glass", "layout", "widget", "widgetSet", "lockPosition", "snapToEdges", "widgetOnTop", "widgetOpacity",
     "coveredMode", "placement", "taskbar", "showWidget", "launchAtLogin", "alertNotifications", "refreshMinutes", "zip",
 ];
@@ -28,6 +29,8 @@ pub fn defaults() -> Value {
     json!({
         "version": 3,
         "locations": [], "activeZip": null,
+        "rotate": [],               // zips of the places that take turns on the taskbar or in the menu bar
+        "menuBarHours": 8,          // upcoming hours beside the temperature in the Mac's menu bar
         "glass": "none",            // widget style: none (fully transparent) | clear (tinted) | frosted
         "layout": "full",           // preset the widget started from, or "custom"
         "widget": widget_defaults(),
@@ -101,6 +104,7 @@ pub fn sanitize_patch(patch: &Value, current: &Value) -> Map<String, Value> {
     pick("coveredMode", &[json!("taskbar"), json!("tray")]);
     pick("placement", &[json!("desktop"), json!("taskbar")]);
     pick("refreshMinutes", &[json!(5), json!(10), json!(15), json!(30)]);
+    pick("menuBarHours", &[json!(0), json!(4), json!(6), json!(8)]);
     for key in ["showWidget", "launchAtLogin", "alertNotifications", "lockPosition", "snapToEdges", "widgetOnTop"] {
         if let Some(b) = patch[key].as_bool() {
             out.insert(key.to_string(), json!(b));
@@ -113,6 +117,11 @@ pub fn sanitize_patch(patch: &Value, current: &Value) -> Map<String, Value> {
         if !s.is_empty() && s.len() <= 24 && s.chars().all(|c| c.is_ascii_lowercase() || c == '-') {
             out.insert("layout".into(), json!(s));
         }
+    }
+    if let Some(list) = patch["rotate"].as_array() {
+        // Only places that are in the list, each once, in the order of the list.
+        let known = current["locations"].as_array().into_iter().flatten().map(|l| &l["zip"]);
+        out.insert("rotate".into(), json!(known.filter(|zip| list.contains(zip)).collect::<Vec<_>>()));
     }
     if patch["taskbar"].is_object() {
         out.insert("taskbar".into(), sanitize_taskbar(&patch["taskbar"], &current["taskbar"]));
@@ -172,7 +181,7 @@ pub fn load(stored: Option<Value>) -> Value {
     let clean = sanitize_patch(&data.clone(), &data);
     let fallback = defaults();
     for key in ["glass", "coveredMode", "placement", "refreshMinutes", "showWidget", "launchAtLogin", "alertNotifications",
-        "lockPosition", "snapToEdges", "widgetOnTop", "widgetOpacity", "layout"] {
+        "lockPosition", "snapToEdges", "widgetOnTop", "widgetOpacity", "layout", "rotate", "menuBarHours"] {
         data[key] = clean.get(key).cloned().unwrap_or_else(|| fallback[key].clone());
     }
     if !data["notifiedAlerts"].is_array() {
@@ -228,10 +237,22 @@ mod tests {
     }
 
     #[test]
+    fn rotates_only_known_places() {
+        let place = |zip: &str| json!({ "zip": zip, "city": "Springfield", "state": "IL", "lat": 1.0, "lon": 2.0 });
+        let d = load(Some(json!({ "locations": [place("62701"), place("62702")], "rotate": ["62702", "10001", "62701", 5] })));
+        assert_eq!(d["rotate"], json!(["62701", "62702"]));
+        assert_eq!(sanitize_patch(&json!({ "rotate": ["62702"] }), &d)["rotate"], json!(["62702"]));
+        assert_eq!(load(Some(json!({ "rotate": "all" })))["rotate"], json!([]));
+        assert_eq!(public_settings(&d)["rotate"], json!(["62701", "62702"]));
+    }
+
+    #[test]
     fn rejects_bad_values() {
-        let d = load(Some(json!({ "glass": "neon", "refreshMinutes": 1, "widgetOpacity": 5, "widget": { "size": "huge", "show": { "daily": false, "evil": true } } })));
+        let d = load(Some(json!({ "glass": "neon", "menuBarHours": 5, "refreshMinutes": 1, "widgetOpacity": 5, "widget": { "size": "huge", "show": { "daily": false, "evil": true } } })));
         assert_eq!(d["glass"], "none");
         assert_eq!(d["refreshMinutes"], 10);
+        assert_eq!(d["menuBarHours"], 8);
+        assert_eq!(sanitize_patch(&json!({ "menuBarHours": 0 }), &d)["menuBarHours"], 0);
         assert_eq!(d["widgetOpacity"], 30);
         assert_eq!(d["widget"]["size"], "medium");
         assert_eq!(d["widget"]["show"]["daily"], false);

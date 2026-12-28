@@ -1,12 +1,16 @@
 # WeathaDock
 
-A translucent desktop weather widget for Windows 10 and 11.
+A translucent desktop weather widget for Windows 10 and 11, and the weather in the menu bar on a Mac.
 
 - **On the desktop** it is a glass widget showing the current temperature, today's high and low,
   what is coming (rain or snow timing down to 15 minutes), the next hours, the next days, and
   official National Weather Service alerts.
 - **When apps cover the widget** it moves to a small pill on the taskbar (or only the tray icon,
   your choice). The tray icon always shows the current temperature.
+- **On a Mac** the temperature sits in the menu bar, left of the play button, with a symbol for the
+  sky and the next 8 hours; an active alert shows there as a warning triangle and a few words.
+- **Places can take turns**: mark two or more saved places with Rotate and they alternate on the
+  taskbar or in the menu bar, 10 seconds each.
 - **Click anything** to open the full window: overview, 48-hour chart, 7-day forecast, full alert
   text, and settings.
 
@@ -15,6 +19,10 @@ A translucent desktop weather widget for Windows 10 and 11.
 Download the `-setup.exe` file from the [latest release](https://github.com/awpmap/weathadock/releases/latest)
 and run it. After that the app updates itself: it checks for new releases in the background and
 offers a restart when one is ready (Settings, Updates).
+
+On a Mac (Apple silicon, macOS 12 or later) download the `.dmg` file instead and drag WeathaDock
+onto Applications. The app is not signed with a paid Apple account, so macOS stops it the first
+time: open System Settings, Privacy & Security, scroll down and choose Open Anyway.
 
 The first run asks for a US zip code. No account or API key is needed.
 
@@ -36,20 +44,20 @@ minutes, and the app says so when they could not be checked instead of showing "
 
 ## Run from source
 
-Requires [Rust](https://rustup.rs/) and [Node.js](https://nodejs.org/) 20 or newer, on Windows.
+Requires [Rust](https://rustup.rs/) and [Node.js](https://nodejs.org/) 20 or newer, on Windows or macOS.
 
 ```
 npm install
 npm run dev
 ```
 
-## Build the Windows installer
+## Build the installer
 
 ```
 npm run build
 ```
 
-The installer is written to `target/release/bundle/nsis/`. The GitHub Actions workflow builds and
+The installer is written to `target/release/bundle/nsis/` (on a Mac, the disk image to `bundle/dmg/`). The GitHub Actions workflow builds and
 smoke-tests it on every push and pull request. It publishes a release only from `main`, when the
 commit message contains `[release]` and the `version` in `src-tauri/tauri.conf.json` has no
 release yet.
@@ -61,6 +69,7 @@ release yet.
 | `src-tauri/src/main.rs` | Windows, tray, settings, refresh schedule, desktop/taskbar switching |
 | `src-tauri/src/net.rs` | Zip lookup and the weather requests |
 | `src-tauri/src/win32.rs` | Windows window-stack checks (is the widget covered?) |
+| `src-tauri/src/macos.rs` | Mac: the menu bar item, notifications, moving into Applications |
 | `src-tauri/src/updater.rs` | In-app updates from GitHub Releases |
 | `src-tauri/src/bridge.js` | Connects the screens to the Rust side (`window.sky`) |
 | `crates/core/` | Merging of the weather sources and the settings model, with tests |
@@ -69,8 +78,8 @@ release yet.
 
 ## Your data
 
-Settings are stored in `%APPDATA%\app.weathadock.desktop\settings.json`. The file never leaves
-your PC, and there is no account, no analytics and no telemetry. To do its job the app sends:
+Settings are stored in `%APPDATA%\app.weathadock.desktop\settings.json` (on a Mac in
+`~/Library/Application Support/app.weathadock.desktop/`). The file never leaves your computer, and there is no account, no analytics and no telemetry. To do its job the app sends:
 
 - the zip code you type, once, to the zip lookup service, to find its coordinates;
 - those coordinates to the National Weather Service and Open-Meteo at every refresh;

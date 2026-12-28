@@ -17,14 +17,15 @@
   <form class="su-body" id="form" novalidate>
     <div class="su-mark" id="mark"></div>
     <h1>Welcome to WeathaDock</h1>
-    <p class="su-lead">Weather that sits quietly on your desktop.<br>Two quick choices and you’re done.</p>
+    <p class="su-lead" data-mac-only>Weather that sits quietly in your menu bar.</p>
+    <p class="su-lead" data-win-only>Weather that sits quietly on your desktop.<br>Two quick choices and you’re done.</p>
 
     <label class="su-label" for="zip">Your ZIP code</label>
     <input class="field su-zip" id="zip" inputmode="numeric" maxlength="5" autocomplete="off" spellcheck="false" placeholder="00000" aria-describedby="zip-status">
     <div class="su-status"><span class="inline-status" id="zip-status" aria-live="polite"></span></div>
 
-    <div class="su-label" id="look-label">Choose how the desktop widget looks</div>
-    <div class="looks looks-3" role="radiogroup" aria-labelledby="look-label" id="looks">
+    <div class="su-label" id="look-label" data-win-only>Choose how the desktop widget looks</div>
+    <div class="looks looks-3" role="radiogroup" aria-labelledby="look-label" id="looks" data-win-only>
       <button type="button" class="look" role="radio" data-glass="none" aria-checked="true">
         <span class="look-prev"><span class="look-mini is-none"><b>72°</b><span data-wx="partly-cloudy"></span></span></span>
         <span class="look-name"><i class="look-radio"></i>Transparent</span>
@@ -45,7 +46,7 @@
     <div class="su-foot">
       <button class="btn is-primary is-lg su-start" id="start" type="submit" disabled>Start</button>
       <div class="su-error" id="error" role="alert" hidden></div>
-      <p class="su-note" id="note">You can add more places and change the look later in Settings. Forecasts and alerts come from the National Weather Service and Open-Meteo.</p>
+      <p class="su-note" id="note"><span data-win-only>You can add more places and change the look later in Settings.</span><span data-mac-only>The temperature appears at the top right of your screen. Click it for the full forecast and to add more places.</span> Forecasts and alerts come from the National Weather Service and Open-Meteo.</p>
     </div>
   </form>
 </div>

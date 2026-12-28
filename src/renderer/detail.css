@@ -11,9 +11,9 @@ body { background: var(--glass-detail); }
 .tb-update { align-self: center; margin-right: 8px; height: 26px; padding: 0 11px 0 8px; border-radius: 13px; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: #07131f; background: var(--accent); -webkit-app-region: no-drag; transition: background 0.15s; }
 .tb-update:hover { background: #9ed2ff; }
 .tb-update .gl { font-size: 14px; }
-[data-platform="darwin"] .tb { flex-direction: row-reverse; }
-[data-platform="darwin"] .tb-right { flex-direction: row-reverse; }
-[data-platform="darwin"] .tb-brand { padding: 0 16px 0 0; }
+/* on a Mac the system's own window buttons sit at the left, over the page */
+[data-platform="darwin"] .tb-brand { padding-left: 84px; }
+[data-platform="darwin"] .nav { padding-top: 10px; }
 
 .shell { flex: 1; min-height: 0; display: flex; }
 
@@ -302,6 +302,11 @@ button.card:hover, .card.is-link:hover { background: var(--fill-2); }
 .loc-pick[aria-checked="true"] .loc-name { font-weight: 600; }
 .loc-zip { font-size: 12px; color: var(--t3); margin-top: 1px; }
 .loc-tag { font-size: 11.5px; font-weight: 600; color: var(--accent); padding: 3px 9px; border-radius: 10px; background: rgba(124, 192, 255, 0.13); }
+.loc-turn { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px 0 8px; border-radius: 14px; font-size: 12px; font-weight: 500; color: var(--t2); box-shadow: inset 0 0 0 1px var(--line-strong); transition: background 0.14s, color 0.14s; }
+.loc-turn .gl { font-size: 14px; }
+.loc-turn:hover { background: var(--fill-2); color: var(--t1); }
+.loc-turn[aria-pressed="true"] { background: rgba(124, 192, 255, 0.18); color: var(--accent); font-weight: 600; box-shadow: none; }
+.loc-note { padding: 11px 18px; font-size: 12px; line-height: 1.45; color: var(--t3); border-bottom: 1px solid var(--line); }
 .loc-del { width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; font-size: 16px; color: var(--t3); transition: background 0.14s, color 0.14s; }
 .loc-del:hover { background: rgba(255, 90, 100, 0.2); color: #ffb0b0; }
 .loc-add .inline-status { font-size: 12px; min-height: 0; color: var(--t3); }

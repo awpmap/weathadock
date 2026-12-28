@@ -38,6 +38,13 @@
     setContentSize: function (w, h) { call('set_content_size', { width: w, height: h }); },
     setTrayIcon: function (dataUrl) { call('set_tray_icon', { dataUrl: dataUrl }); },
     showContextMenu: function () { call('show_context_menu'); },
+    /* what the taskbar strip shows: { label, state }, the label being the place's name while places take turns */
+    getBar: function () { return invoke('get_bar'); },
+    onBar: on('sky:bar'),
+    /* Mac only: whether macOS blocks the notifications, and its page to allow them */
+    getNoticesBlocked: function () { return invoke('get_notices_blocked'); },
+    onNoticesBlocked: on('sky:noticesBlocked'),
+    openNoticeSettings: function () { call('open_notice_settings'); },
     getDock: function () { return invoke('get_dock'); },
     onDock: on('sky:dock'),
     getUpdateState: function () { return invoke('get_update_state'); },

@@ -3,7 +3,7 @@
   'use strict';
   var U = window.SkyUI, I = window.SkyIcons, esc = U.esc;
   var root = document.getElementById('root');
-  var state = null, last = '', dock = false, wantDock = false, room = 0, opt = { condition: true, highLow: true, hint: true, hours: 4 };
+  var state = null, label = null, last = '', dock = false, wantDock = false, room = 0, opt = { condition: true, highLow: true, hint: true, hours: 4 };
 
   function shortEvent(ev) {
     /* "Severe Thunderstorm Warning" -> "Severe T-Storm Warning"; keep the official wording otherwise */
@@ -31,11 +31,12 @@
   function render() {
     var s = state;
     if (!s) return;
+    var name = label ? '<span class="p-place">' + esc(label) + '</span>' : '';
     var html, asOf = '', cls = dock ? 'pill is-dock' : 'pill';
     if (!s.current) {
       html = s.status === 'error'
-        ? '<span class="p-muted">' + I.gl('offline') + '<span>Weather unavailable</span></span>'
-        : '<span class="p-muted">' + I.gl('refresh', 'spin') + '<span>Loading…</span></span>';
+        ? name + '<span class="p-muted">' + I.gl('offline') + '<span>Weather unavailable</span></span>'
+        : name + '<span class="p-muted">' + I.gl('refresh', 'spin') + '<span>Loading…</span></span>';
     } else {
       var c = s.current, t = s.today || {}, tz = s.location && s.location.timeZone;
       /* old data (the last refresh failed) says how old it is, so it is never read as current */
@@ -47,10 +48,13 @@
         var top = opt.condition ? esc(c.condition || '') : '';
         var hl = opt.highLow && (t.high != null || t.low != null) ? 'H ' + U.deg(t.high) + ' \u00b7 L ' + U.deg(t.low) : '';
         if (asOf && (top || hl)) hl = esc(asOf);
+        /* while places take turns, the place's name leads; the icon already tells the conditions */
+        if (label) { hl = hl || (asOf ? esc(asOf) : top); top = esc(label); }
         /* one line when only one of the two is on, so nothing floats off the center line */
-        if (top && hl) html += '<span class="d-tx"><b>' + top + '</b><span>' + hl + '</span></span>';
-        else if (top || hl) html += '<span class="d-tx"><b>' + (top || hl) + '</b></span>';
-      } else if (t.high != null || t.low != null) html += '<span class="p-hl" title="High / low"><b>' + U.deg(t.high) + '</b><i>/</i><span>' + U.deg(t.low) + '</span></span>';
+        if (top && hl) html += '<span class="d-tx' + (label ? ' d-place' : '') + '"><b>' + top + '</b><span>' + hl + '</span></span>';
+        else if (top || hl) html += '<span class="d-tx' + (label ? ' d-place' : '') + '"><b>' + (top || hl) + '</b></span>';
+      } else if (label) html += name;
+      else if (t.high != null || t.low != null) html += '<span class="p-hl" title="High / low"><b>' + U.deg(t.high) + '</b><i>/</i><span>' + U.deg(t.low) + '</span></span>';
       var a = s.alerts && s.alerts[0];
       var hint = dock && (!opt.hint || asOf) ? '' : U.shortHint(s.nextPrecip, tz);
       if (a) {
@@ -126,8 +130,10 @@
     sky.onSettings(place);
     sky.getSettings().then(place);
     if (sky.onDock) { sky.onDock(bar); sky.getDock().then(bar); }
-    sky.onState(function (s) { state = s; render(); });
-    sky.getState().then(function (s) { state = s; render(); });
+    /* the strip's own feed: the selected place, or each of the places that take turns */
+    function show(b) { if (b && b.state) { state = b.state; label = b.label || null; render(); } }
+    sky.onBar(show);
+    sky.getBar().then(show);
     new ResizeObserver(reportSize).observe(root);
     window.addEventListener('resize', reportSize);
   });

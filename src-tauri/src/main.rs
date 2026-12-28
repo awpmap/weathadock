@@ -2,6 +2,8 @@
 //! WeathaDock: a transparent desktop weather widget with tray and taskbar presence.
 //! This file owns the windows, tray, settings, refresh schedule and desktop/taskbar switching.
 
+#[cfg(target_os = "macos")]
+mod macos;
 mod net;
 mod updater;
 #[cfg(windows)]
@@ -18,13 +20,16 @@ use tauri::menu::{CheckMenuItemBuilder, Menu, MenuBuilder, MenuItemBuilder, Subm
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry};
 use tauri_plugin_autostart::ManagerExt as _;
+#[cfg(not(target_os = "macos"))]
 use tauri_plugin_notification::NotificationExt as _;
-use weathadock_core::{settings, weather};
+use weathadock_core::{bar, settings, weather};
 
 use net::{chrono_now_ms as now_ms, Net};
 use updater::Updater;
 
 const APP_NAME: &str = "WeathaDock";
+/// On a Mac the weather lives in the menu bar: there is no desktop widget and no taskbar pill.
+const MAC: bool = cfg!(target_os = "macos");
 const COVERED_AT: f64 = 0.35; // the widget counts as covered when this share of it is hidden
 const TICK: Duration = Duration::from_millis(500);
 const BRIDGE: &str = include_str!("bridge.js");
@@ -59,9 +64,17 @@ struct Shared {
     /// window label -> intended size (physical px)
     sizes: Mutex<HashMap<String, (u32, u32)>>,
     tray_number: Mutex<Option<Vec<u8>>>,
+    /// What the menu bar or the taskbar strip shows now: the place's zip, and what was sent.
+    bar: Mutex<(Option<String>, Value)>,
+    /// zip -> the refreshes of the places that take turns there besides the selected one.
+    others: Mutex<HashMap<String, Other>>,
+    others_lock: tokio::sync::Mutex<()>,
+    /// One change at a time to the record of announced alerts.
+    announcing: Mutex<()>,
     /// Room for the docked taskbar strip in logical px (0 when it cannot dock), and whether the taskbar is light.
     dock: Mutex<(u32, bool)>,
     pending_section: Mutex<Option<String>>,
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     covered: Mutex<Covered>,
     quitting: AtomicBool,
     /// When the app started: at login the network is often not up yet, so a first failure
@@ -69,7 +82,16 @@ struct Shared {
     started: std::time::Instant,
 }
 
+/// When a place that takes turns was last asked about, and why that failed if it did.
+#[derive(Default, Clone)]
+struct Other {
+    tried: i64,
+    alerts_tried: i64,
+    failure: Option<String>,
+}
+
 #[derive(Default)]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 struct Covered {
     covered: bool,
     votes: u8,
@@ -98,7 +120,7 @@ fn docked(app: &AppHandle) -> bool {
 
 /// The desktop widget is switched on and not replaced by the taskbar dock.
 fn widget_enabled(app: &AppHandle) -> bool {
-    flag(app, "showWidget") && !docked(app)
+    !MAC && flag(app, "showWidget") && !docked(app)
 }
 
 fn active_location(app: &AppHandle) -> Option<Value> {
@@ -217,16 +239,20 @@ fn load_cache(dir: &PathBuf, data: &Value) -> HashMap<String, Value> {
 /// What the windows should show right now: the forecast last fetched for the selected place,
 /// brought up to the present, with a note once a failed refresh starts to matter.
 fn compose(app: &AppHandle) -> Value {
-    let st = shared(app);
     let Some(loc) = active_location(app) else { return weather::empty_state("loading", None, None) };
-    let failure = st.failure.lock().unwrap().clone();
+    let failure = shared(app).failure.lock().unwrap().clone();
+    compose_for(app, &loc, failure)
+}
+
+fn compose_for(app: &AppHandle, loc: &Value, failure: Option<(String, bool)>) -> Value {
+    let st = shared(app);
     let base = st.cache.lock().unwrap().get(loc["zip"].as_str().unwrap_or("")).cloned();
     let Some(base) = base else {
         // Nothing to show yet. A failure the person asked about is reported at once; an automatic
         // one in the first two minutes (network still coming up at login) keeps "Loading".
         let settling = st.started.elapsed() < std::time::Duration::from_secs(120);
         let report = failure.as_ref().filter(|(_, asked)| *asked || !settling);
-        return weather::empty_state(if report.is_some() { "error" } else { "loading" }, report.map(|f| f.0.as_str()), Some(&loc));
+        return weather::empty_state(if report.is_some() { "error" } else { "loading" }, report.map(|f| f.0.as_str()), Some(loc));
     };
     let now = now_ms();
     let mut shown = weather::advance(&base, now).unwrap_or(base);
@@ -256,6 +282,134 @@ fn present(app: &AppHandle) {
     if changed {
         publish(app);
     }
+    present_bar(app);
+}
+
+/// The places that take turns in the menu bar or on the taskbar (none unless two are chosen).
+fn rotating(app: &AppHandle) -> Vec<Value> {
+    bar::rotation(&shared(app).settings.lock().unwrap())
+}
+
+/// The weather of a place that takes turns, as `compose` gives it for the selected one.
+fn compose_turn(app: &AppHandle, loc: &Value) -> Value {
+    let zip = loc["zip"].as_str().unwrap_or("");
+    if active_zip(app).as_deref() == Some(zip) {
+        return compose(app);
+    }
+    let failure = shared(app).others.lock().unwrap().get(zip).and_then(|o| o.failure.clone()).map(|message| (message, false));
+    compose_for(app, loc, failure)
+}
+
+/// Work out whose turn it is and what the menu bar or the taskbar strip says about it, and pass
+/// it on when it differs from what is there.
+fn present_bar(app: &AppHandle) {
+    let places = rotating(app);
+    let (loc, label) = match places.get(bar::turn(places.len(), now_ms())) {
+        Some(loc) => (Some(loc.clone()), Some(bar::label(loc, &places))),
+        None => (active_location(app), None),
+    };
+    let state = loc.as_ref().map_or_else(|| compose(app), |l| compose_turn(app, l));
+    #[allow(unused_mut)]
+    let mut next = json!({ "label": label, "state": state });
+    #[cfg(target_os = "macos")]
+    let ahead = settings_snapshot(app)["menuBarHours"].as_u64().unwrap_or(0) as usize;
+    #[cfg(target_os = "macos")]
+    {
+        next["hours"] = json!(ahead); // a change of the setting alone has to be drawn as well
+    }
+    #[cfg(target_os = "macos")]
+    let number;
+    {
+        let st = shared(app);
+        let mut shown = st.bar.lock().unwrap();
+        shown.0 = loc.as_ref().and_then(|l| l["zip"].as_str()).map(String::from);
+        // On a Mac the width kept for the others can change too, so there every pass counts.
+        if shown.1 == next && !(MAC && label.is_some()) {
+            return;
+        }
+        shown.1 = next.clone();
+        #[cfg(target_os = "macos")]
+        {
+            static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+            number = COUNT.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(tray) = app.tray_by_id("main") {
+        let turns = places.iter().map(|l| bar::item(&compose_turn(app, l), Some(&bar::label(l, &places)), ahead)).collect();
+        macos::show_item(&tray, number, bar::item(&next["state"], label.as_deref(), ahead), turns, tray_tooltip(app));
+    }
+    let _ = app.emit("sky:bar", next);
+}
+
+/// Change places in the menu bar or on the taskbar when a turn is over.
+fn start_turns(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            let left = bar::TURN_MS - now_ms().rem_euclid(bar::TURN_MS);
+            tokio::time::sleep(Duration::from_millis(left as u64 + 20)).await;
+            if !rotating(&app).is_empty() {
+                present_bar(&app);
+            }
+        }
+    });
+}
+
+/// Keep the places that take turns up to date besides the selected one, on the same schedule:
+/// the forecast at the chosen interval, a minute after a failure, and the alerts in between.
+async fn refresh_others(app: &AppHandle, asked: bool) {
+    let st = shared(app);
+    let Ok(_guard) = st.others_lock.try_lock() else { return };
+    for loc in rotating(app) {
+        let Some(zip) = loc["zip"].as_str().map(String::from) else { continue };
+        if active_zip(app).as_ref() == Some(&zip) {
+            continue; // refreshed on its own
+        }
+        let base = st.cache.lock().unwrap().get(&zip).cloned();
+        let mut last = st.others.lock().unwrap().get(&zip).cloned().unwrap_or_default();
+        let now = now_ms();
+        // A forecast from when this place was the selected one counts as well.
+        let had = last.tried.max(base.as_ref().and_then(updated_ms).unwrap_or(0));
+        let wait = if last.failure.is_some() { 60_000 } else { refresh_ms(app) };
+        let due = |since: i64, wait: i64| !(0..wait).contains(&(now - since));
+        let next = if asked || base.is_none() && last.failure.is_none() || due(had, wait) {
+            last.tried = now;
+            last.alerts_tried = now;
+            let previous = base.unwrap_or(Value::Null);
+            match app.state::<Net>().fetch_weather(&loc, &previous).await {
+                Ok(next) => {
+                    last.failure = None;
+                    Some(next)
+                }
+                Err(message) => {
+                    last.failure = Some(message);
+                    None
+                }
+            }
+        } else if let Some(base) = base.filter(|_| due(last.alerts_tried, ALERTS_EVERY_MS)) {
+            last.alerts_tried = now;
+            app.state::<Net>().fetch_alerts(&loc).await.map(|features| weather::with_alerts(&base, &features, now_ms()))
+        } else {
+            continue;
+        };
+        st.others.lock().unwrap().insert(zip.clone(), last);
+        // Meanwhile the place may have been removed, or selected and refreshed on its own.
+        if !rotating(app).iter().any(|l| l["zip"] == zip.as_str()) || active_zip(app).as_ref() == Some(&zip) {
+            continue;
+        }
+        if let Some(next) = next {
+            st.cache.lock().unwrap().insert(zip, next.clone());
+            save_cache(app);
+            notify_alerts(app, &loc, &next);
+        }
+        present_bar(app);
+    }
+}
+
+fn spawn_refresh_others(app: &AppHandle, asked: bool) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move { refresh_others(&app, asked).await });
 }
 
 fn publish(app: &AppHandle) {
@@ -320,7 +474,7 @@ async fn refresh(app: &AppHandle, asked: bool) {
                 *st.last_alert_check.lock().unwrap() = now_ms();
             }
             *st.failure.lock().unwrap() = None;
-            notify_alerts(app, &next);
+            notify_alerts(app, &loc, &next);
         }
         Err(message) => {
             if !selected() {
@@ -358,7 +512,7 @@ async fn check_alerts(app: &AppHandle, loc: &Value) {
     };
     if news {
         save_cache(app);
-        notify_alerts(app, &next);
+        notify_alerts(app, loc, &next);
     }
     present(app);
 }
@@ -391,12 +545,29 @@ fn start_scheduler(app: &AppHandle) {
             } else if !(0..ALERTS_EVERY_MS).contains(&since_alerts) {
                 check_alerts(&app, &loc).await;
             }
+            refresh_others(&app, false).await;
         }
     });
 }
 
-/// Announce the alerts in `state` that are news, once each (see `weather::alerts_to_announce`).
-fn notify_alerts(app: &AppHandle, state: &Value) {
+/// Show a notification. `id` and `zip` say which alert and place it is about.
+fn notify(app: &AppHandle, id: &str, zip: &str, title: &str, body: &str) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app;
+        macos::notify(id, zip, title, body);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (id, zip);
+        let _ = app.notification().builder().title(title).body(body).show();
+    }
+}
+
+/// Announce the alerts for `loc` in `state` that are news, once each (see `weather::alerts_to_announce`).
+fn notify_alerts(app: &AppHandle, loc: &Value, state: &Value) {
+    let st = shared(app);
+    let _one = st.announcing.lock().unwrap();
     let alerts = state["alerts"].as_array().cloned().unwrap_or_default();
     let seen: Vec<Value> = setting(app, "notifiedAlerts").as_array().cloned().unwrap_or_default();
     // Three notifications at a time at most; more news waits for the next check.
@@ -408,19 +579,20 @@ fn notify_alerts(app: &AppHandle, state: &Value) {
     if !on {
         return;
     }
-    let place = active_location(app).map(|l| place_label(&l)).unwrap_or_default();
+    let place = place_label(loc);
     let offset = state["utcOffset"].as_i64().unwrap_or(0) as i32;
     for alert in &news {
         let zone = state["location"]["timeZone"].as_str().unwrap_or("");
         let (title, body) = weather::alert_notice_in(alert, &place, now_ms(), offset, zone);
-        let _ = app.notification().builder().title(title).body(body).show();
+        notify(app, alert["id"].as_str().unwrap_or(""), loc["zip"].as_str().unwrap_or(""), &title, &body);
     }
 }
 
 // ---------------------------------------------------------------- tray
 
 fn tray_tooltip(app: &AppHandle) -> String {
-    let s = shared(app).weather.lock().unwrap().clone();
+    // On a Mac it belongs to what the menu bar shows, which can be another place's turn.
+    let s = if MAC { shared(app).bar.lock().unwrap().1["state"].clone() } else { shared(app).weather.lock().unwrap().clone() };
     let Some(temp) = s["current"]["temp"].as_i64() else {
         return match s["error"].as_str() {
             Some(e) if s["status"] == "error" => format!("{APP_NAME}: {e}").chars().take(120).collect(),
@@ -429,7 +601,7 @@ fn tray_tooltip(app: &AppHandle) -> String {
     };
     let deg = |v: &Value| v.as_i64().map(|n| n.to_string()).unwrap_or_else(|| "--".into());
     // Lead with what this is, so the number is never taken for a hardware temperature.
-    let place = active_location(app).map(|l| place_label(&l)).filter(|p| !p.is_empty());
+    let place = Some(place_label(&s["location"])).filter(|p| !p.is_empty());
     let offline = if s["stale"] == true { " (offline)" } else { "" };
     // Most important first: Windows shows 127 characters.
     let mut parts = vec![
@@ -483,7 +655,8 @@ fn build_menu(app: &AppHandle, kind: MenuFor) -> tauri::Result<Menu<Wry>> {
     let places = data["locations"].as_array().cloned().unwrap_or_default();
     let active = settings::active_zip(&data);
     let mut menu = MenuBuilder::new(app);
-    if kind == MenuFor::Tray {
+    // While places take turns, the selected one as a title could contradict the menu bar beside it.
+    if kind == MenuFor::Tray && !(MAC && bar::rotation(&data).len() > 1) {
         let title = settings::active_location(&data).map(|l| place_label(&l)).filter(|t| !t.is_empty()).unwrap_or_else(|| APP_NAME.into());
         menu = menu.item(&MenuItemBuilder::with_id("title", title).enabled(false).build(app)?).separator();
     }
@@ -513,6 +686,8 @@ fn build_menu(app: &AppHandle, kind: MenuFor) -> tauri::Result<Menu<Wry>> {
             .item(&check("lock", "Lock position", "lockPosition")?)
             .item(&check("ontop", "Keep above other windows", "widgetOnTop")?)
             .item(&MenuItemBuilder::with_id("hide", "Hide widget").build(app)?);
+    } else if MAC {
+        menu = with_app_items(app, menu)?;
     } else {
         menu = if docked(app) {
             menu.item(&MenuItemBuilder::with_id("undock", "Move weather to the desktop").build(app)?)
@@ -524,12 +699,18 @@ fn build_menu(app: &AppHandle, kind: MenuFor) -> tauri::Result<Menu<Wry>> {
         if kind == MenuFor::Tray {
             menu = menu.item(&MenuItemBuilder::with_id("reset", "Reset widget and taskbar positions").build(app)?);
         }
-        menu = menu.item(&MenuItemBuilder::with_id("settings", "Settings").build(app)?);
-        if let Some(version) = app.state::<Updater>().is_ready() {
-            menu = menu.item(&MenuItemBuilder::with_id("update", format!("Restart to update to {version}")).build(app)?);
-        }
+        menu = with_app_items(app, menu)?;
     }
     menu.separator().item(&MenuItemBuilder::with_id("quit", "Quit WeathaDock").build(app)?).build()
+}
+
+/// Settings, and the update when one is ready.
+fn with_app_items<'a>(app: &AppHandle, menu: MenuBuilder<'a, Wry, AppHandle>) -> tauri::Result<MenuBuilder<'a, Wry, AppHandle>> {
+    let menu = menu.item(&MenuItemBuilder::with_id("settings", if MAC { "Settings…" } else { "Settings" }).build(app)?);
+    Ok(match app.state::<Updater>().is_ready() {
+        Some(version) => menu.item(&MenuItemBuilder::with_id("update", format!("Restart to update to {version}")).build(app)?),
+        None => menu,
+    })
 }
 
 fn on_menu(app: &AppHandle, id: &str) {
@@ -538,7 +719,10 @@ fn on_menu(app: &AppHandle, id: &str) {
         "alerts" => open_detail(app, "alerts"),
         "settings" => open_detail(app, "settings"),
         "customize" => open_detail(app, "widget"),
-        "refresh" => spawn_refresh(app, true),
+        "refresh" => {
+            spawn_refresh(app, true);
+            spawn_refresh_others(app, true);
+        }
         "show" => apply_settings(app, &json!({ "showWidget": !flag(app, "showWidget") })),
         "hide" => apply_settings(app, &json!({ "showWidget": false })),
         "undock" => apply_settings(app, &json!({ "placement": "desktop", "showWidget": true })),
@@ -554,6 +738,11 @@ fn on_menu(app: &AppHandle, id: &str) {
         }
         "update" => app.state::<Updater>().install(app),
         "quit" => quit(app),
+        "close" | "close-q" => {
+            if let Some(w) = app.webview_windows().values().find(|w| w.is_focused().unwrap_or(false)) {
+                let _ = w.close();
+            }
+        }
         other => {
             if let Some(zip) = other.strip_prefix("loc:") {
                 set_active(app, zip);
@@ -573,6 +762,9 @@ fn update_tray(app: &AppHandle) {
 /// Either/or: in "tray" mode the tray icon is the temperature; in "taskbar" mode the pill
 /// carries the weather and the tray shows the plain app glyph.
 fn apply_tray_image(app: &AppHandle) {
+    if MAC {
+        return; // the menu bar item is drawn by `present_bar`
+    }
     let Some(tray) = app.tray_by_id("main") else { return };
     let number = shared(app).tray_number.lock().unwrap().clone();
     let bytes = match (setting(app, "coveredMode").as_str(), number) {
@@ -592,13 +784,19 @@ fn create_tray(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| on_menu(app, event.id().as_ref()))
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
-                open_detail(tray.app_handle(), "overview");
+                open_shown(tray.app_handle(), "overview");
             }
         });
-    if let Ok(image) = tauri::image::Image::from_bytes(TRAY_PLAIN) {
-        builder = builder.icon(image);
+    if !MAC {
+        if let Ok(image) = tauri::image::Image::from_bytes(TRAY_PLAIN) {
+            builder = builder.icon(image);
+        }
     }
-    builder.build(app)?;
+    let _tray = builder.build(app)?;
+    #[cfg(target_os = "macos")]
+    macos::place_item(&_tray);
+    #[cfg(target_os = "macos")]
+    macos::watch_room(app);
     Ok(())
 }
 
@@ -612,7 +810,7 @@ fn off_main(app: &AppHandle, work: impl FnOnce(&AppHandle) + Send + 'static) {
 }
 
 fn page(app: &AppHandle, file: &str) -> WebviewUrl {
-    WebviewUrl::App(format!("{file}?glass={}&platform=win32", glass(app)).into())
+    WebviewUrl::App(format!("{file}?glass={}&platform={}", glass(app), if MAC { "darwin" } else { "win32" }).into())
 }
 
 fn window(app: &AppHandle, label: &str) -> Option<WebviewWindow> {
@@ -664,7 +862,7 @@ fn create_widget(app: &AppHandle) {
 fn create_widget_now(app: &AppHandle) {
     // Docked on the taskbar, the strip carries the weather: no desktop widget, and none of the
     // memory its page would take.
-    if docked(app) || window(app, "widget").is_some() {
+    if MAC || docked(app) || window(app, "widget").is_some() {
         return;
     }
     let frosted = glass(app) == "frosted";
@@ -672,7 +870,6 @@ fn create_widget_now(app: &AppHandle) {
         .title(APP_NAME)
         .inner_size(380.0, 420.0)
         .decorations(false)
-        .transparent(true)
         .resizable(false)
         .maximizable(false)
         .minimizable(false)
@@ -684,6 +881,10 @@ fn create_widget_now(app: &AppHandle) {
         .always_on_top(flag(app, "widgetOnTop"))
         .initialization_script(BRIDGE)
         .additional_browser_args(BROWSER_ARGS);
+    #[cfg(not(target_os = "macos"))]
+    {
+        builder = builder.transparent(true);
+    }
     if frosted {
         builder = builder.effects(tauri::window::EffectsBuilder::new().effect(tauri::window::Effect::Acrylic).build());
     }
@@ -792,14 +993,13 @@ fn sync_pill(app: &AppHandle) {
 }
 
 fn sync_pill_now(app: &AppHandle) {
-    let wanted = docked(app) || setting(app, "coveredMode") == "taskbar";
+    let wanted = !MAC && (docked(app) || setting(app, "coveredMode") == "taskbar");
     match (wanted, window(app, "pill")) {
         (true, None) => {
-            let built = WebviewWindowBuilder::new(app, "pill", page(app, "pill.html"))
+            let builder = WebviewWindowBuilder::new(app, "pill", page(app, "pill.html"))
                 .title("WeathaDock taskbar")
                 .inner_size(180.0, 48.0)
                 .decorations(false)
-                .transparent(true)
                 .resizable(false)
                 .maximizable(false)
                 .minimizable(false)
@@ -810,9 +1010,10 @@ fn sync_pill_now(app: &AppHandle) {
                 .visible(false)
                 .always_on_top(true)
                 .initialization_script(BRIDGE)
-        .additional_browser_args(BROWSER_ARGS)
-                .build();
-            if let Ok(_w) = built {
+                .additional_browser_args(BROWSER_ARGS);
+            #[cfg(not(target_os = "macos"))]
+            let builder = builder.transparent(true);
+            if let Ok(_w) = builder.build() {
                 #[cfg(windows)]
                 if let Some(h) = win32::handle_of(&_w) {
                     win32::make_widget_window(h);
@@ -827,6 +1028,7 @@ fn sync_pill_now(app: &AppHandle) {
     }
 }
 
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn set_pill_visible(app: &AppHandle, visible: bool) {
     let Some(w) = window(app, "pill") else { return };
     if w.is_visible().unwrap_or(false) == visible {
@@ -838,6 +1040,35 @@ fn set_pill_visible(app: &AppHandle, visible: bool) {
     } else {
         hide_window(&w);
     }
+}
+
+/// Open the main window on the place the menu bar or the taskbar strip is showing.
+fn open_shown(app: &AppHandle, section: &str) {
+    let zip = if rotating(app).is_empty() { None } else { shared(app).bar.lock().unwrap().0.clone() };
+    open_place(app, zip, section);
+}
+
+/// Open the main window on a saved place, or on the selected one.
+fn open_place(app: &AppHandle, zip: Option<String>, section: &str) {
+    if let Some(zip) = zip.filter(|zip| active_zip(app).as_ref() != Some(zip)) {
+        set_active(app, &zip);
+    }
+    open_detail(app, section);
+}
+
+/// The frame of the two app windows: none on Windows, where the page draws its own title bar;
+/// on a Mac the system's buttons sit over the page.
+fn framed<'a>(builder: WebviewWindowBuilder<'a, Wry, AppHandle>) -> WebviewWindowBuilder<'a, Wry, AppHandle> {
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .title_bar_style(tauri::TitleBarStyle::Overlay)
+        .hidden_title(true)
+        .traffic_light_position(tauri::LogicalPosition::new(14.0, 20.0))
+        // The pages are dark: the system's buttons have to show up on them in the background too.
+        .theme(Some(tauri::Theme::Dark));
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.decorations(false);
+    builder
 }
 
 fn open_detail(app: &AppHandle, section: &str) {
@@ -867,11 +1098,10 @@ fn open_detail_now(app: &AppHandle, section: &str) {
     let (_, _, area_w, area_h, scale) = work_area(app, None);
     let fit = |want: f64, have: i32| want.min(have as f64 / scale - 32.0).max(420.0);
     let (width, height) = (fit(1000.0, area_w), fit(700.0, area_h));
-    let mut builder = WebviewWindowBuilder::new(app, "detail", page(app, "detail.html"))
+    let mut builder = framed(WebviewWindowBuilder::new(app, "detail", page(app, "detail.html")))
         .title(APP_NAME)
         .inner_size(width, height)
         .min_inner_size(width.min(780.0), height.min(560.0))
-        .decorations(false)
         .background_color(tauri::window::Color(18, 23, 34, 255))
         .initialization_script(BRIDGE)
         .additional_browser_args(BROWSER_ARGS);
@@ -895,6 +1125,10 @@ fn open_detail_now(app: &AppHandle, section: &str) {
                 let _ = w.center();
             }
         }
+    }
+    if MAC {
+        // An app without a Dock icon does not come to the front with its new window by itself.
+        let _ = w.set_focus();
     }
     let handle = app.clone();
     w.on_window_event(move |event| {
@@ -920,23 +1154,38 @@ fn open_setup_now(app: &AppHandle) {
         let _ = w.set_focus();
         return;
     }
-    let _ = WebviewWindowBuilder::new(app, "setup", page(app, "setup.html"))
+    let built = framed(WebviewWindowBuilder::new(app, "setup", page(app, "setup.html")))
         .title("Welcome to WeathaDock")
-        .inner_size(520.0, 640.0)
+        .inner_size(520.0, if MAC { 440.0 } else { 640.0 })
         .resizable(false)
         .maximizable(false)
-        .decorations(false)
+        .minimizable(!MAC)
         .background_color(tauri::window::Color(18, 23, 34, 255))
         .center()
         .initialization_script(BRIDGE)
         .additional_browser_args(BROWSER_ARGS)
         .build();
+    if let (true, Ok(w)) = (MAC, built) {
+        // The system's close button does what the page's own does on Windows.
+        let _ = w.set_focus();
+        let app = app.clone();
+        w.on_window_event(move |event| {
+            if matches!(event, tauri::WindowEvent::CloseRequested { .. }) && active_location(&app).is_none() {
+                quit(&app);
+            }
+        });
+    }
 }
 
 fn start_app(app: &AppHandle) {
     create_widget(app);
     sync_pill(app);
     spawn_refresh(app, false);
+    spawn_refresh_others(app, false);
+    #[cfg(target_os = "macos")]
+    if flag(app, "alertNotifications") {
+        macos::ask_to_notify();
+    }
 }
 
 fn quit(app: &AppHandle) {
@@ -1026,6 +1275,10 @@ fn apply_login_item(app: &AppHandle) {
     if cfg!(debug_assertions) {
         return;
     }
+    #[cfg(target_os = "macos")]
+    if !macos::is_installed() {
+        return;
+    }
     let launcher = app.autolaunch();
     let _ = if flag(app, "launchAtLogin") { launcher.enable() } else { launcher.disable() };
 }
@@ -1042,6 +1295,17 @@ fn apply_settings(app: &AppHandle, patch: &Value) {
     let changed = |key: &str| before[key] != after[key];
     if changed("launchAtLogin") {
         apply_login_item(app);
+    }
+    if changed("rotate") {
+        present_bar(app);
+        spawn_refresh_others(app, false);
+    }
+    if changed("menuBarHours") {
+        present_bar(app);
+    }
+    #[cfg(target_os = "macos")]
+    if changed("alertNotifications") && flag(app, "alertNotifications") {
+        macos::ask_to_notify();
     }
     if changed("glass") {
         rebuild_widget(app);
@@ -1158,6 +1422,9 @@ fn remove_location(app: AppHandle, zip: String) {
         let rest: Vec<Value> = list.into_iter().filter(|l| l["zip"] != zip.as_str()).collect();
         first = rest[0]["zip"].as_str().map(String::from);
         d["locations"] = json!(rest);
+        if let Some(turns) = d["rotate"].as_array_mut() {
+            turns.retain(|z| z != zip.as_str());
+        }
     });
     let Some(first) = first else { return };
     shared(&app).cache.lock().unwrap().remove(&zip);
@@ -1165,6 +1432,7 @@ fn remove_location(app: AppHandle, zip: String) {
         set_active(&app, &first);
     } else {
         publish_settings(&app);
+        present_bar(&app);
     }
 }
 
@@ -1199,12 +1467,18 @@ async fn complete_setup(app: AppHandle, zip: String, glass: String) -> Value {
 
 #[tauri::command]
 async fn refresh_now(app: AppHandle) {
+    spawn_refresh_others(&app, true);
     refresh(&app, true).await;
 }
 
 #[tauri::command]
-fn open_detail_cmd(app: AppHandle, section: Option<String>) {
-    open_detail(&app, section.as_deref().unwrap_or("overview"));
+fn open_detail_cmd(app: AppHandle, window: WebviewWindow, section: Option<String>) {
+    let section = section.as_deref().unwrap_or("overview");
+    if window.label() == "pill" {
+        open_shown(&app, section);
+    } else {
+        open_detail(&app, section);
+    }
 }
 
 #[tauri::command]
@@ -1381,6 +1655,30 @@ pub(crate) fn trace(line: String) {
     }
 }
 
+#[tauri::command]
+fn get_bar(app: AppHandle) -> Value {
+    shared(&app).bar.lock().unwrap().1.clone()
+}
+
+/// Whether the system keeps this app's notifications from showing (only known on a Mac).
+#[tauri::command]
+fn get_notices_blocked() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        macos::check_notifications(); // it may have been changed since; the answer follows as an event
+        macos::notifications_blocked()
+    }
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
+/// Open the system's own notification settings.
+#[tauri::command]
+fn open_notice_settings() {
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("/usr/bin/open").arg("x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=app.weathadock.desktop").spawn();
+}
+
 fn dock_info(app: &AppHandle) -> Value {
     let (room, light) = *shared(app).dock.lock().unwrap();
     json!({ "room": room, "light": light })
@@ -1419,19 +1717,33 @@ fn quit_cmd(app: AppHandle) {
 // ---------------------------------------------------------------- lifecycle
 
 fn main() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| open_detail(app, "overview")))
-        .plugin(tauri_plugin_notification::init())
+    #[cfg(target_os = "macos")]
+    {
+        macos::wait_for_the_one_before();
+        if macos::settle_into_applications() {
+            return;
+        }
+    }
+    let builder = tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| open_detail(app, "overview")));
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.plugin(tauri_plugin_notification::init());
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    let mut app = builder
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
         .on_menu_event(|app, event| on_menu(app, event.id().as_ref()))
         .invoke_handler(tauri::generate_handler![
             get_state, get_settings, set_settings, get_locations, lookup_zip, add_location, remove_location,
             set_active_location, complete_setup, refresh_now, open_detail_cmd, take_pending_section, window_control,
-            window_drag, move_by, drag_end, set_content_size, set_tray_icon, show_context_menu, get_dock, get_update_state,
+            window_drag, move_by, drag_end, set_content_size, set_tray_icon, show_context_menu, get_bar, get_notices_blocked, open_notice_settings, get_dock, get_update_state,
             check_for_updates, install_update, quit_cmd
         ])
         .setup(|app| {
             let handle = app.handle().clone();
+            #[cfg(target_os = "macos")]
+            {
+                macos::start_notifications(&handle);
+                app.set_menu(macos::shortcuts(&handle)?)?;
+            }
             let dir = app.path().app_config_dir()?;
             let _ = std::fs::create_dir_all(&dir);
             log_crashes(&dir, app.package_info().version.to_string());
@@ -1452,6 +1764,10 @@ fn main() {
                 drags: Mutex::new(HashMap::new()),
                 sizes: Mutex::new(HashMap::new()),
                 tray_number: Mutex::new(None),
+                bar: Mutex::new((None, Value::Null)),
+                others: Mutex::new(HashMap::new()),
+                others_lock: tokio::sync::Mutex::new(()),
+                announcing: Mutex::new(()),
                 dock: Mutex::new((0, false)),
                 started: std::time::Instant::now(),
                 pending_section: Mutex::new(None),
@@ -1463,6 +1779,7 @@ fn main() {
             *shared(&handle).weather.lock().unwrap() = compose(&handle);
             store(&handle, |_| {}); // write migrated settings in the new location
             create_tray(&handle)?;
+            present_bar(&handle);
             // Register (or clear) the start-with-Windows entry on every launch, so the default applies
             // without the switch ever being touched and the entry follows the app if its folder changes.
             apply_login_item(&handle);
@@ -1472,6 +1789,7 @@ fn main() {
                 open_setup(&handle);
             }
             start_scheduler(&handle);
+            start_turns(&handle);
             start_ticking(&handle);
             // Look for updates shortly after launch and then every six hours.
             let updates = handle.clone();
@@ -1486,13 +1804,21 @@ fn main() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("error while starting WeathaDock")
-        .run(|app, event| {
-            // A tray app keeps running when its windows close.
-            if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
-                if code.is_none() && !shared(app).quitting.load(Ordering::Relaxed) {
-                    api.prevent_exit();
-                }
+        .expect("error while starting WeathaDock");
+    // In the menu bar only. Set before the app starts running, or it shows up in the Dock first.
+    #[cfg(target_os = "macos")]
+    app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    app.run(|app, event| {
+        // Opened again (from Applications or Spotlight) while it is already running.
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Reopen { .. } = event {
+            open_detail(app, "overview");
+        }
+        // A tray app keeps running when its windows close.
+        if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
+            if code.is_none() && !shared(app).quitting.load(Ordering::Relaxed) {
+                api.prevent_exit();
             }
-        });
+        }
+    });
 }

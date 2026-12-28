@@ -648,7 +648,8 @@ fn build_menu(app: &AppHandle, kind: MenuFor) -> tauri::Result<Menu<Wry>> {
     let places = data["locations"].as_array().cloned().unwrap_or_default();
     let active = settings::active_zip(&data);
     let mut menu = MenuBuilder::new(app);
-    if kind == MenuFor::Tray {
+    // While places take turns, the selected one as a title could contradict the menu bar beside it.
+    if kind == MenuFor::Tray && !(MAC && bar::rotation(&data).len() > 1) {
         let title = settings::active_location(&data).map(|l| place_label(&l)).filter(|t| !t.is_empty()).unwrap_or_else(|| APP_NAME.into());
         menu = menu.item(&MenuItemBuilder::with_id("title", title).enabled(false).build(app)?).separator();
     }
@@ -1053,7 +1054,9 @@ fn framed<'a>(builder: WebviewWindowBuilder<'a, Wry, AppHandle>) -> WebviewWindo
     let builder = builder
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true)
-        .traffic_light_position(tauri::LogicalPosition::new(14.0, 20.0));
+        .traffic_light_position(tauri::LogicalPosition::new(14.0, 20.0))
+        // The pages are dark: the system's buttons have to show up on them in the background too.
+        .theme(Some(tauri::Theme::Dark));
     #[cfg(not(target_os = "macos"))]
     let builder = builder.decorations(false);
     builder
@@ -1113,6 +1116,10 @@ fn open_detail_now(app: &AppHandle, section: &str) {
                 let _ = w.center();
             }
         }
+    }
+    if MAC {
+        // An app without a Dock icon does not come to the front with its new window by itself.
+        let _ = w.set_focus();
     }
     let handle = app.clone();
     w.on_window_event(move |event| {

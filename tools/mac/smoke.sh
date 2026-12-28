@@ -70,6 +70,7 @@ if osascript -e 'tell application "System Events" to keystroke "," using command
   shot settings
   osascript -e 'tell application "System Events" to keystroke "q" using command down'; sleep 6
   pgrep -x WeathaDock >/dev/null || fail "Command-Q ended the app."
+  grep -q detailBounds "$dir/settings.json" || fail "Command-Q did not close the window: a click did not bring it to the front."
   shot closed; memory "window closed again"
 fi
 stop
@@ -81,15 +82,14 @@ start; sleep 15; shot single bar
 pgrep -x WeathaDock >/dev/null || fail "The app stopped."
 stop
 
-# An alert, from a kept forecast: it shows until the first refresh replaces it.
+# An alert, from a kept forecast: without a connection it stays.
 python3 - "$dir/forecast-cache.json" <<'PY'
 import json, sys
 cache = json.load(open(sys.argv[1]))
 cache["60601"]["alerts"] = [{"id": "test", "event": "Winter Storm Warning", "severity": "Severe", "amount": "Snow 4–8 in", "replaces": [], "headline": "", "description": "", "instruction": "", "onset": None, "ends": None, "expires": None}]
 json.dump(cache, open(sys.argv[1], "w"))
 PY
-start; for i in 1 2 3 4 5 6 7 8; do sleep 0.3; screencapture -x /tmp/alert$i.png; done
-for i in 1 2 3 4 5 6 7 8; do shot "alert$i" bar /tmp/alert$i.png; done
+open --env WEATHADOCK_LOG=$log --env HTTPS_PROXY=http://127.0.0.1:9 /Applications/WeathaDock.app; sleep 6; shot alert bar
 stop
 [ -s "$dir/crash.log" ] && fail "The app reported a crash."
 grep -v '^now:' $log | cut -c1-200 | tail -60

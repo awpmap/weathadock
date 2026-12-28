@@ -104,8 +104,9 @@ fn dispatch(r: &Value) -> Result<Value, String> {
     Ok(json!(out))
 }
 #[inline(never)] fn f_read_station(r: &Value) -> Result<Value, String> {
-    Ok(match weather::read_station(&r["report"], &station_from(&r["station"])?, ms(&r["now"])?) {
-        Ok(reading) => json!({ "reading": reading_json(&reading) }),
+    let now = ms(&r["now"])?;
+    Ok(match weather::read_station(&r["report"], &station_from(&r["station"])?, now) {
+        Ok(reading) => json!({ "reading": reading_json(&reading), "recent": reading.recent(now) }),
         Err(why) => json!({ "skip": why }),
     })
 }

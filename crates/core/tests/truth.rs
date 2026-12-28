@@ -2,7 +2,7 @@
 //! whatever the services send. Each test here is one of those promises.
 use serde_json::{json, Value};
 use weathadock_core::weather::{
-    advance, alert_amount, alert_notice, alert_notice_in, alert_topic, offset_at, place_from_geocoder, state_abbreviation, alerts_to_announce, build_state, feels_like, ground_elevation, icon_from_text, nearby_stations, read_station, with_alerts, NwsData, Station,
+    advance, alert_amount, alert_notice, alert_notice_in, alert_topic, offset_at, place_from_geocoder, state_abbreviation, alerts_to_announce, build_state, feels_like, ground_elevation, icon_from_text, nearby_stations, read_station, with_alerts, NwsData, Reading, Station,
 };
 
 const HOUR: i64 = 3_600_000;
@@ -628,6 +628,17 @@ fn a_report_stands_for_now_only_while_it_is_fresh() {
     // A PC whose clock runs a few minutes behind is fine; a report from tomorrow is not.
     assert_eq!(read_station(&report(NOW + 3 * 60_000), &station, NOW).unwrap().at, NOW);
     assert!(read_station(&report(NOW + 11 * 60_000), &station, NOW).is_err());
+    // More than an hour old is late: another station is asked, and the newer report wins. Of two
+    // taken together the first one asked, the nearer station's, stays.
+    let taken = |minutes: i64| read_station(&report(NOW - minutes * 60_000), &station, NOW).unwrap();
+    assert!(taken(60).recent(NOW) && !taken(61).recent(NOW));
+    assert_eq!(Reading::newer(None, taken(82)), taken(82));
+    assert_eq!(Reading::newer(Some(taken(82)), taken(70)), taken(70));
+    assert_eq!(Reading::newer(Some(taken(70)), taken(82)), taken(70));
+    let mut farther = taken(70);
+    farther.station.km += 5.0;
+    assert_eq!(Reading::newer(Some(taken(70)), farther), taken(70));
+
     let mut undated = report(NOW);
     undated["properties"]["timestamp"] = json!(null);
     assert!(read_station(&undated, &station, NOW).is_err());

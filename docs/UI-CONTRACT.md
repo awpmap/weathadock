@@ -393,12 +393,16 @@ What main guarantees, and what the pages must keep to:
   values. Anything the station left out stays the model's, kept in step with the rest: the dew
   point is never above the temperature, and calm air has no direction. Otherwise `current` is
   Open-Meteo's, as in Revision 7.
+- **The newest when the nearest is late.** When the nearest station's report is more than an hour
+  old, the next ones (three in all) are asked, and the first with a report from within the hour is
+  used. When none has one, the newest report within the 90 minutes is.
 - **The sky stays with the rain timing.** `condition`, `icon`, `isDay` and `uvIndex` are never
   the station's. The words must agree with the 15-minute rain timing beside them, and that is
   Open-Meteo's.
 - **Say where and when.** Where the detail window shows the current conditions it names the
-  station: "Measured 1:53 PM at Chicago Midway Airport", the time first so that a long
-  name is cut short before the time is. Settings, under Data sources, says which station is in
+  station and how far off it stands: "Measured 1:53 PM at a station 10 miles away (Chicago
+  Midway Airport)", the time first so that a long name is cut short before the time is, and the
+  distance so that the name is not taken for the place. Settings, under Data sources, says which station is in
   use, or that none close by has a recent report. The widget, the strip and the tray stay as
   they are.
 - **Time passing.** When `current` takes the forecast for the present hour after 90 minutes

@@ -1079,6 +1079,8 @@ fn quantity(w: &[&str]) -> Option<String> {
 const STATION_KM: f64 = 25.0;
 const STATION_RISE_M: f64 = 150.0;
 const REPORT_MS: i64 = 90 * 60_000;
+/// A report older than this is late: the next station is asked whether it has a newer one.
+const LATE_MS: i64 = 60 * 60_000;
 
 /// An official observing station near a place.
 #[derive(Debug, Clone, PartialEq)]
@@ -1121,6 +1123,23 @@ pub struct Reading {
     pub wind: Option<Wind>,
     pub pressure: Option<f64>,
     pub visibility: Option<f64>,
+}
+
+impl Reading {
+    /// Whether the report is recent enough to stop looking. One that is not still stands for
+    /// "now" when no other station in reach has a newer one.
+    pub fn recent(&self, now: i64) -> bool {
+        now.saturating_sub(self.at) <= LATE_MS
+    }
+
+    /// The newer of two late reports; of two taken together, the one of the nearer station,
+    /// which is asked first.
+    pub fn newer(held: Option<Reading>, next: Reading) -> Reading {
+        match held {
+            Some(held) if held.at >= next.at => held,
+            _ => next,
+        }
+    }
 }
 
 /// How high a place lies, in metres: Open-Meteo says it for the exact spot, the Weather

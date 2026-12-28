@@ -11,7 +11,7 @@ swiftc -o /tmp/menubar "$(dirname "$0")/menubar.swift" || exit 1
 shot() { # name, [menu bar only], [a capture taken before]
   if [ -n "${3:-}" ]; then cp "$3" /tmp/s.png; else screencapture -x /tmp/s.png; fi
   local w; w=$(sips -g pixelWidth /tmp/s.png | awk '/pixelWidth/ {print $2}')
-  if [ "${2:-}" = bar ]; then sips -c 60 800 --cropOffset 1 $((w - 800)) /tmp/s.png --out /tmp/c.png >/dev/null
+  if [ "${2:-}" = bar ]; then sips -c 60 1000 --cropOffset 1 $((w - 1000)) /tmp/s.png --out /tmp/c.png >/dev/null
   else sips -s format jpeg -s formatOptions 80 /tmp/s.png --out /tmp/c.png >/dev/null; fi
   if [ -n "${SHOTS:-}" ]; then mkdir -p "$SHOTS"; cp /tmp/c.png "$SHOTS/$1.$([ "${2:-}" = bar ] && echo png || echo jpg)"; return; fi
   echo "SHOT-$1-BEGIN"; base64 -i /tmp/c.png | fold -w 4000; echo "SHOT-$1-END"
@@ -51,12 +51,13 @@ fi
 # Two places that take turns.
 stop; settings "{\"locations\":[$one,$two],\"activeZip\":\"60601\",\"rotate\":[\"60601\",\"80202\"],\"launchAtLogin\":true}"
 start; sleep 25
-shot turn1 bar; first=$(/tmp/menubar) || fail "The weather is not beside the play button: $first"
+shot turn1 bar; first=$(/tmp/menubar) || fail "The weather is not left of the play button: $first"
 sleep 10
 shot turn2 bar; second=$(/tmp/menubar) || fail "The weather moved away from the play button: $second"
 echo "MENU BAR $first"; echo "MENU BAR $second"
 [ "$first" = "$second" ] || fail "The item changed its place or width between turns."
 grep -q '"Chicago' $log && grep -q '"Denver' $log || fail "The two places did not take turns."
+grep -Eq 'menu bar: [1-9] hours' $log || fail "The upcoming hours are missing."
 shot notification
 ls ~/Library/LaunchAgents; plutil -p ~/Library/LaunchAgents/WeathaDock.plist
 memory "menu bar only"
@@ -78,9 +79,15 @@ stop
 # One place.
 settings "{\"locations\":[$one],\"activeZip\":\"60601\",\"launchAtLogin\":false}"
 start; sleep 15; shot single bar
-/tmp/menubar || fail "The weather is not beside the play button."
+/tmp/menubar || fail "The weather is not left of the play button."
 pgrep -x WeathaDock >/dev/null || fail "The app stopped."
 stop
+
+# The hours turned off.
+settings "{\"locations\":[$one],\"activeZip\":\"60601\",\"launchAtLogin\":false,\"menuBarHours\":0}"
+start; sleep 10; shot single-off bar
+/tmp/menubar || fail "Without the hours, the weather is not left of the play button."
+stop; settings "{\"locations\":[$one],\"activeZip\":\"60601\",\"launchAtLogin\":false}"
 
 # An alert, from a kept forecast: without a connection it stays.
 python3 - "$dir/forecast-cache.json" <<'PY'

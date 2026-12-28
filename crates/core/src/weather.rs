@@ -46,7 +46,7 @@ fn near(ms: i64, now: i64) -> bool {
 fn stamp_ms(v: &Value, now: i64) -> Option<i64> {
     Some((num(v)? as i64).saturating_mul(1000)).filter(|ms| near(*ms, now))
 }
-fn time_of(v: &Value, key: &str) -> Option<i64> {
+pub(crate) fn time_of(v: &Value, key: &str) -> Option<i64> {
     v[key].as_str().and_then(parse_ms)
 }
 fn at(v: &Value, key: &str, i: usize) -> Value {
@@ -64,7 +64,7 @@ fn local_date(ms: i64, offset: i32) -> String {
     local(ms, offset).format("%Y-%m-%d").to_string()
 }
 /// "4 PM", "4:15 PM"
-fn clock(ms: i64, offset: i32) -> String {
+pub(crate) fn clock(ms: i64, offset: i32) -> String {
     let d = local(ms, offset);
     let (pm, h) = d.hour12();
     let suffix = if pm { "PM" } else { "AM" };

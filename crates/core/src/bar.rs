@@ -3,6 +3,8 @@
 
 use serde_json::Value;
 
+use crate::weather::{clock, offset_at, time_of};
+
 /// How long each place stays before the next one takes its turn.
 pub const TURN_MS: i64 = 10_000;
 
@@ -53,11 +55,39 @@ pub struct Item {
     pub alert: Option<bool>,
     /// Nothing current to show: the item steps back.
     pub dim: bool,
+    /// The hours that follow, soonest first.
+    pub hours: Vec<Hour>,
+}
+
+/// One of the upcoming hours beside the reading.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Hour {
+    pub symbol: &'static str,
+    pub temp: String,
+    /// The hour by the place's own clock, "9PM".
+    pub label: String,
+}
+
+/// The `most` hours after the present one. The first row of the forecast is the hour we are in.
+fn hours(state: &Value, most: usize) -> Vec<Hour> {
+    let rows = state["hourly"].as_array().map_or(&[][..], Vec::as_slice);
+    let zone = state["location"]["timeZone"].as_str().unwrap_or("");
+    let offset = state["utcOffset"].as_i64().unwrap_or(0) as i32;
+    let Some(first) = rows.first().and_then(|r| time_of(r, "time")) else { return Vec::new() };
+    rows.iter().skip(1).take(most).filter_map(|row| {
+        let ms = time_of(row, "time")?;
+        Some(Hour {
+            symbol: symbol(row["icon"].as_str().unwrap_or(""), row["isDay"] != false),
+            temp: format!("{}°", row["temp"].as_i64()?),
+            label: clock(ms, offset_at(zone, offset, first, ms)).replace(' ', ""),
+        })
+    }).collect()
 }
 
 /// The menu bar item for a weather state. `label` names the place while several take turns; an
 /// alert's own words then stay out, so that the item keeps a steady, modest width.
-pub fn item(state: &Value, label: Option<&str>) -> Item {
+/// `ahead` is how many upcoming hours to add.
+pub fn item(state: &Value, label: Option<&str>, ahead: usize) -> Item {
     let now = &state["current"];
     let worst = state["alerts"].as_array().and_then(|a| a.first());
     let temp = now["temp"].as_i64().map(|t| format!("{t}°"));
@@ -75,6 +105,7 @@ pub fn item(state: &Value, label: Option<&str>) -> Item {
         text: parts.join(" "),
         alert: worst.map(|a| matches!(a["severity"].as_str(), Some("Extreme" | "Severe"))),
         dim: temp.is_none() || state["stale"] == true,
+        hours: hours(state, ahead),
     }
 }
 
@@ -125,16 +156,30 @@ mod tests {
     #[test]
     fn the_item_reads_well() {
         let mut s = json!({ "current": { "temp": 72, "icon": "partly-cloudy", "isDay": false }, "alerts": [], "stale": false });
-        assert_eq!(item(&s, None), Item { symbol: "cloud.moon.fill", text: "72°".into(), alert: None, dim: false });
-        assert_eq!(item(&s, Some("Village of Long Names")).text, "Village of Long… 72°");
+        assert_eq!(item(&s, None, 0), Item { symbol: "cloud.moon.fill", text: "72°".into(), alert: None, dim: false, hours: vec![] });
+        assert_eq!(item(&s, Some("Village of Long Names"), 0).text, "Village of Long… 72°");
         s["alerts"] = json!([{ "event": "Severe Thunderstorm Warning", "severity": "Severe" }]);
-        assert_eq!(item(&s, None).text, "72° Severe T-Storm Warning");
-        assert_eq!(item(&s, None).alert, Some(true));
-        assert_eq!(item(&s, Some("Chicago")).text, "Chicago 72°");
+        assert_eq!(item(&s, None, 0).text, "72° Severe T-Storm Warning");
+        assert_eq!(item(&s, None, 0).alert, Some(true));
+        assert_eq!(item(&s, Some("Chicago"), 0).text, "Chicago 72°");
         s["alerts"][0]["amount"] = json!("Snow 4–8 in");
-        assert_eq!(item(&s, None).text, "72° Snow 4–8 in");
-        let none = item(&json!({ "status": "loading", "current": null }), None);
+        assert_eq!(item(&s, None, 0).text, "72° Snow 4–8 in");
+        let none = item(&json!({ "status": "loading", "current": null }), None, 0);
         assert_eq!((none.text.as_str(), none.symbol, none.dim), ("", "cloud.fill", true));
-        assert_eq!(item(&Value::Null, Some("Chicago")).text, "Chicago –");
+        assert_eq!(item(&Value::Null, Some("Chicago"), 0).text, "Chicago –");
+    }
+
+    #[test]
+    fn upcoming_hours_go_by_the_clock_of_the_place() {
+        // Chicago falls back at 2 AM on November 1, 2026 (7:00 UTC): 1 AM comes twice.
+        let row = |utc: &str, temp: i64, icon: &str| json!({ "time": format!("2026-11-01T{utc}:00:00.000Z"), "temp": temp, "icon": icon, "isDay": false });
+        let s = json!({ "current": { "temp": 41 }, "utcOffset": -18_000, "location": { "timeZone": "America/Chicago" },
+            "hourly": [row("05", 41, "clear"), row("06", 40, "clear"), row("07", 39, "rain"), row("08", -2, "snow")] });
+        let got = item(&s, None, 8).hours;
+        assert_eq!(got.iter().map(|h| h.label.as_str()).collect::<Vec<_>>(), ["1AM", "1AM", "2AM"]);
+        assert_eq!(got[2], Hour { symbol: "cloud.snow.fill", temp: "-2°".into(), label: "2AM".into() });
+        assert_eq!(item(&s, None, 2).hours.len(), 2);
+        assert!(item(&s, None, 0).hours.is_empty());
+        assert!(item(&Value::Null, None, 8).hours.is_empty());
     }
 }

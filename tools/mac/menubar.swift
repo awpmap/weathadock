@@ -1,4 +1,4 @@
-// Prints where WeathaDock's menu bar item is and fails unless it is right beside Now Playing.
+// Prints where WeathaDock's menu bar item is and fails unless it is directly left of Now Playing.
 // With "click" or "menu" it clicks the item instead, with the left or the right button.
 import CoreGraphics
 import Foundation
@@ -24,4 +24,4 @@ if CommandLine.arguments.count > 1 {
   exit(0)
 }
 print("WeathaDock at \(ours.0), \(ours.1) wide; Now Playing at \(playing.0), \(playing.1) wide")
-exit(abs(playing.0 + playing.1 - ours.0) < 2 ? 0 : 1)
+exit(abs(ours.0 + ours.1 - playing.0) < 2 ? 0 : 1)

@@ -7,8 +7,8 @@ A translucent desktop weather widget for Windows 10 and 11, and the weather in t
   official National Weather Service alerts.
 - **When apps cover the widget** it moves to a small pill on the taskbar (or only the tray icon,
   your choice). The tray icon always shows the current temperature.
-- **On a Mac** the temperature sits in the menu bar beside the play button, with a symbol for the
-  sky; an active alert shows there as a warning triangle and a few words.
+- **On a Mac** the temperature sits in the menu bar, left of the play button, with a symbol for the
+  sky and the next 8 hours; an active alert shows there as a warning triangle and a few words.
 - **Places can take turns**: mark two or more saved places with Rotate and they alternate on the
   taskbar or in the menu bar, 10 seconds each.
 - **Click anything** to open the full window: overview, 48-hour chart, 7-day forecast, full alert

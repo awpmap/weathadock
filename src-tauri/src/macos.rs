@@ -7,10 +7,14 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::OnceLock;
 
 use objc2::rc::Retained;
-use objc2::runtime::{Bool, NSObject, NSObjectProtocol, ProtocolObject};
+use objc2::runtime::{AnyObject, Bool, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{define_class, msg_send, AllocAnyThread, MainThreadMarker, MainThreadOnly};
-use objc2_app_kit::{NSAttributedStringNSStringDrawing, NSCellImagePosition, NSColor, NSImage, NSImageSymbolConfiguration, NSRunningApplication, NSStatusBarButton, NSVariableStatusItemLength};
-use objc2_foundation::{NSArray, NSBundle, NSError, NSString, NSUserDefaults};
+use objc2_app_kit::{
+    NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSAttributedStringNSStringDrawing, NSBezierPath, NSCellImagePosition, NSColor, NSFont, NSFontAttributeName,
+    NSFontWeightMedium, NSFontWeightRegular, NSFontWeightSemibold, NSForegroundColorAttributeName, NSImage, NSImageCacheMode, NSImageSymbolConfiguration, NSRunningApplication,
+    NSScreen, NSStatusBarButton, NSVariableStatusItemLength,
+};
+use objc2_foundation::{NSArray, NSAttributedString, NSBundle, NSDictionary, NSError, NSPoint, NSRect, NSSize, NSString, NSUserDefaults};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent, UNNotification, UNNotificationPresentationOptions, UNNotificationRequest,
     UNNotificationResponse, UNNotificationSettings, UNNotificationSound, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
@@ -18,7 +22,7 @@ use objc2_user_notifications::{
 use tauri::tray::TrayIcon;
 use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 use tauri::{AppHandle, Emitter, Wry};
-use weathadock_core::bar::Item;
+use weathadock_core::bar::{Hour, Item};
 
 const BUNDLE_ID: &str = "app.weathadock.desktop";
 /// The name macOS remembers the item's place in the menu bar under.
@@ -32,21 +36,23 @@ const ITEM_GAPS: f64 = 8.0;
 ///
 /// macOS keeps the place of every named item as a number that grows towards the left, in the
 /// settings of the app that owns it; its own items are kept by Control Center. An item without a
-/// place goes to the far left, so the first time ours is given the one just right of Now Playing.
+/// place goes to the far left, so the first time ours is given the one just left of Now Playing.
 /// From then on the place is the person's: they can hold Command and drag it, and macOS remembers.
 pub fn place_item(tray: &TrayIcon) {
     let _ = tray.with_inner_tray_icon(|tray| {
         let Some(item) = tray.ns_status_item() else { return };
         let own = NSUserDefaults::standardUserDefaults();
         let key = NSString::from_str(&format!("NSStatusItem Preferred Position {ITEM}"));
-        let placed = NSString::from_str("placedBesideNowPlaying");
+        let placed = NSString::from_str("placedLeftOfNowPlaying");
         if !own.boolForKey(&placed) {
             let system = NSUserDefaults::initWithSuiteName(NSUserDefaults::alloc(), Some(&NSString::from_str("com.apple.controlcenter")));
             let playing = system.map_or(0.0, |s| s.doubleForKey(&NSString::from_str("NSStatusItem Preferred Position NowPlaying")));
-            // Nothing has been played on this Mac yet: take the place nearest Control Center,
-            // which is where Now Playing will turn up, and look again at the next start.
-            own.setDouble_forKey(if playing > 1.0 { playing - 0.5 } else { 0.0 }, &key);
-            own.setBool_forKey(playing > 1.0, &placed);
+            // Nothing has been played on this Mac yet: Now Playing will turn up nearest Control
+            // Center, so any place is left of it. Look again at the next start.
+            if playing > 1.0 {
+                own.setDouble_forKey(playing + 0.5, &key);
+                own.setBool_forKey(true, &placed);
+            }
             crate::trace(format!("menu bar: Now Playing is at {playing}"));
         }
         item.setAutosaveName(Some(&NSString::from_str(ITEM)));
@@ -76,6 +82,132 @@ fn draw(button: &NSStatusBarButton, item: &Item) -> f64 {
     image.map_or(0.0, |i| i.size().width) + button.attributedTitle().size().width + ITEM_GAPS
 }
 
+/// Height of the drawing with the hours; the menu bar itself is 24 points or more.
+const STRIP_HEIGHT: f64 = 22.0;
+/// Room between a symbol and its text, on either side of the line, and between two hours.
+const SYMBOL_GAP: f64 = 3.0;
+const LINE_GAP: f64 = 8.0;
+const HOUR_GAP: f64 = 7.0;
+
+fn words(text: &str, font: &NSFont, color: &NSColor) -> Retained<NSAttributedString> {
+    let keys = unsafe { [NSFontAttributeName, NSForegroundColorAttributeName] };
+    let looks: [&AnyObject; 2] = [font, color];
+    let looks = NSDictionary::from_slices(&keys, &looks);
+    unsafe { NSAttributedString::initWithString_attributes(NSAttributedString::alloc(), &NSString::from_str(text), Some(&looks)) }
+}
+
+fn painted(symbol: &str, size: f64, colors: &[Retained<NSColor>]) -> Option<Retained<NSImage>> {
+    let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(symbol), None)?;
+    let shape = NSImageSymbolConfiguration::configurationWithPointSize_weight(size, unsafe { NSFontWeightRegular });
+    let paint = NSImageSymbolConfiguration::configurationWithPaletteColors(&NSArray::from_retained_slice(colors));
+    image.imageWithSymbolConfiguration(&shape.configurationByApplyingConfiguration(&paint))
+}
+
+/// A symbol and what stands beside it, ready to be measured or drawn.
+struct Part {
+    symbol: Option<Retained<NSImage>>,
+    /// Lines of text with the height of their lower edge.
+    lines: Vec<(Retained<NSAttributedString>, f64)>,
+}
+
+impl Part {
+    /// The present reading. Without an alert everything is in `ink`.
+    fn lead(item: &Item, ink: &Retained<NSColor>) -> Part {
+        let colors = match item.alert {
+            Some(severe) => vec![NSColor::whiteColor(), if severe { NSColor::systemRedColor() } else { NSColor::systemOrangeColor() }],
+            None => vec![ink.clone()],
+        };
+        let text = words(&item.text, &NSFont::menuBarFontOfSize(0.0), ink);
+        let low = (STRIP_HEIGHT - text.size().height) / 2.0;
+        Part { symbol: painted(item.symbol, 14.0, &colors), lines: vec![(text, low)] }
+    }
+
+    /// An hour: its temperature over the time.
+    fn hour(hour: &Hour, ink: &Retained<NSColor>) -> Part {
+        let (temp, time) = unsafe { (NSFont::monospacedDigitSystemFontOfSize_weight(10.5, NSFontWeightSemibold), NSFont::systemFontOfSize_weight(8.0, NSFontWeightMedium)) };
+        Part {
+            symbol: painted(hour.symbol, 11.0, std::slice::from_ref(ink)),
+            lines: vec![(words(&hour.temp, &temp, ink), 9.0), (words(&hour.label, &time, &ink.colorWithAlphaComponent(0.75)), 1.0)],
+        }
+    }
+
+    fn symbol_width(&self) -> f64 {
+        self.symbol.as_ref().map_or(0.0, |s| s.size().width + SYMBOL_GAP)
+    }
+
+    fn width(&self) -> f64 {
+        self.symbol_width() + self.lines.iter().map(|(text, _)| text.size().width).fold(0.0, f64::max)
+    }
+
+    fn draw(&self, x: f64) {
+        if let Some(symbol) = &self.symbol {
+            let size = symbol.size();
+            symbol.drawInRect(NSRect::new(NSPoint::new(x, (STRIP_HEIGHT - size.height) / 2.0), size));
+        }
+        for (text, low) in &self.lines {
+            text.drawAtPoint(NSPoint::new(x + self.symbol_width(), *low));
+        }
+    }
+}
+
+/// The reading, a thin line, and the hours that follow, as one picture. `lead` and `cell` are the
+/// room kept for the reading and for each hour, so that nothing moves when the places take turns.
+fn strip(item: &Item, lead: f64, cell: f64, count: usize) -> Retained<NSImage> {
+    let width = (lead + 2.0 * LINE_GAP + cell * count as f64 - HOUR_GAP).ceil();
+    let plain = item.alert.is_none();
+    let drawn = item.clone();
+    let handler = block2::RcBlock::new(move |_: NSRect| {
+        // macOS colors a picture without colors of its own to suit the menu bar. One with an alert
+        // has to do that itself, for the bar it is being drawn on.
+        let dark = !plain && unsafe {
+            let names = NSArray::from_slice(&[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]);
+            NSAppearance::currentDrawingAppearance().bestMatchFromAppearancesWithNames(&names).is_some_and(|n| *n == *NSAppearanceNameDarkAqua)
+        };
+        let ink = if dark { NSColor::whiteColor() } else { NSColor::blackColor() };
+        Part::lead(&drawn, &ink).draw(0.0);
+        ink.colorWithAlphaComponent(0.35).setFill();
+        NSBezierPath::fillRect(NSRect::new(NSPoint::new((lead + LINE_GAP).floor(), 4.0), NSSize::new(1.0, STRIP_HEIGHT - 8.0)));
+        for (i, hour) in drawn.hours.iter().take(count).enumerate() {
+            Part::hour(hour, &ink).draw(lead + 2.0 * LINE_GAP + cell * i as f64);
+        }
+        Bool::YES
+    });
+    let image = NSImage::imageWithSize_flipped_drawingHandler(NSSize::new(width, STRIP_HEIGHT), false, &handler);
+    image.setTemplate(plain);
+    if !plain {
+        image.setCacheMode(NSImageCacheMode::Never); // drawn afresh whenever the bar turns light or dark
+    }
+    let hours: Vec<String> = item.hours.iter().take(count).map(|h| format!("{} {}", h.label, h.temp)).collect();
+    image.setAccessibilityDescription(Some(&NSString::from_str(&format!("{}, {}", item.text, hours.join(", ")))));
+    image
+}
+
+/// The width the item may take. macOS leaves an item out altogether when the menus of the app in
+/// front and the other items leave no room for it, so on a small screen there are fewer hours.
+fn room(mtm: MainThreadMarker) -> f64 {
+    NSScreen::screens(mtm).iter().map(|s| s.frame().size.width / if s.safeAreaInsets().top > 0.0 { 5.0 } else { 3.0 }).fold(f64::INFINITY, f64::min)
+}
+
+/// Draws `item` with its hours and returns the width, or nothing if there is no hour to show.
+fn draw_strip(button: &NSStatusBarButton, item: &Item, turns: &[Item], mtm: MainThreadMarker) -> Option<f64> {
+    let ink = NSColor::blackColor();
+    let all = || turns.iter().chain([item]);
+    let lead = all().map(|i| Part::lead(i, &ink).width()).fold(0.0, f64::max).ceil();
+    let cell = all().flat_map(|i| &i.hours).map(|h| Part::hour(h, &ink).width()).fold(0.0, f64::max).ceil() + HOUR_GAP;
+    let fits = ((room(mtm) - lead - 2.0 * LINE_GAP) / cell).max(0.0) as usize;
+    let count = all().map(|i| i.hours.len()).max().unwrap_or(0).min(fits);
+    if count == 0 {
+        return None;
+    }
+    let image = strip(item, lead, cell, count);
+    button.setTitle(&NSString::new());
+    button.setImage(Some(&image));
+    button.setImagePosition(NSCellImagePosition::ImageOnly);
+    button.setAppearsDisabled(item.dim);
+    crate::trace(format!("menu bar: {count} hours, lead={lead} cell={cell}"));
+    Some(image.size().width + ITEM_GAPS)
+}
+
 /// Show `item`. While several places take turns, `turns` holds what each of them shows: the item
 /// keeps the width of the widest, so its neighbors stay where they are at every change.
 pub fn show_item(tray: &TrayIcon, number: u64, item: Item, turns: Vec<Item>, tooltip: String) {
@@ -87,6 +219,11 @@ pub fn show_item(tray: &TrayIcon, number: u64, item: Item, turns: Vec<Item>, too
         }
         let (Some(status), Some(mtm)) = (tray.ns_status_item(), MainThreadMarker::new()) else { return };
         let Some(button) = status.button(mtm) else { return };
+        if let Some(width) = draw_strip(&button, &item, &turns, mtm) {
+            crate::trace(format!("menu bar: {:?} {:?} width={width:.0}", item.symbol, item.text));
+            status.setLength(width);
+            return;
+        }
         let mut widest: f64 = 0.0;
         for turn in &turns {
             widest = widest.max(draw(&button, turn));

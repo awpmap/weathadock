@@ -670,7 +670,7 @@
   document.querySelectorAll('[data-seg]').forEach(function (g) {
     g.addEventListener('click', function (e) {
       var b = e.target.closest('button'); if (!b) return;
-      var o = {}; o[g.dataset.seg] = g.dataset.seg === 'refreshMinutes' ? Number(b.dataset.val) : b.dataset.val; patch(o);
+      var o = {}; o[g.dataset.seg] = /^\d+$/.test(b.dataset.val) ? Number(b.dataset.val) : b.dataset.val; patch(o);
     });
     arrowKeys(g);
   });

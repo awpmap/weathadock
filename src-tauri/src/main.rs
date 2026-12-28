@@ -309,7 +309,14 @@ fn present_bar(app: &AppHandle) {
         None => (active_location(app), None),
     };
     let state = loc.as_ref().map_or_else(|| compose(app), |l| compose_turn(app, l));
-    let next = json!({ "label": label, "state": state });
+    #[allow(unused_mut)]
+    let mut next = json!({ "label": label, "state": state });
+    #[cfg(target_os = "macos")]
+    let ahead = settings_snapshot(app)["menuBarHours"].as_u64().unwrap_or(0) as usize;
+    #[cfg(target_os = "macos")]
+    {
+        next["hours"] = json!(ahead); // a change of the setting alone has to be drawn as well
+    }
     #[cfg(target_os = "macos")]
     let number;
     {
@@ -329,8 +336,8 @@ fn present_bar(app: &AppHandle) {
     }
     #[cfg(target_os = "macos")]
     if let Some(tray) = app.tray_by_id("main") {
-        let turns = places.iter().map(|l| bar::item(&compose_turn(app, l), Some(&bar::label(l, &places)))).collect();
-        macos::show_item(&tray, number, bar::item(&next["state"], label.as_deref()), turns, tray_tooltip(app));
+        let turns = places.iter().map(|l| bar::item(&compose_turn(app, l), Some(&bar::label(l, &places)), ahead)).collect();
+        macos::show_item(&tray, number, bar::item(&next["state"], label.as_deref(), ahead), turns, tray_tooltip(app));
     }
     let _ = app.emit("sky:bar", next);
 }
@@ -1290,6 +1297,9 @@ fn apply_settings(app: &AppHandle, patch: &Value) {
     if changed("rotate") {
         present_bar(app);
         spawn_refresh_others(app, false);
+    }
+    if changed("menuBarHours") {
+        present_bar(app);
     }
     #[cfg(target_os = "macos")]
     if changed("alertNotifications") && flag(app, "alertNotifications") {

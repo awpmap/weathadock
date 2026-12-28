@@ -1,6 +1,6 @@
 ## WeathaDock 1.1.30
 
-**WeathaDock for Mac.** The temperature sits in the menu bar beside the play button, with the sky's own symbol. An active alert turns the symbol into a warning triangle with a few words about it. Click for the full forecast. Needs a Mac with Apple silicon and macOS 12 or later: download the file ending in `.dmg`.
+**WeathaDock for Mac.** The temperature sits in the menu bar, left of the play button, with the sky's own symbol and the next 8 hours (Settings has 4, 6 or none). An active alert turns the symbol into a warning triangle with a few words about it. Click for the full forecast. Needs a Mac with Apple silicon and macOS 12 or later: download the file ending in `.dmg`.
 
 **Places can take turns.** With more than one location saved, mark the ones you want with Rotate in Settings, under Locations. They then take turns on the taskbar (or in the Mac's menu bar), 10 seconds each, with the name beside the temperature. The others stay out of it. Alert notifications cover every place that takes turns.
 

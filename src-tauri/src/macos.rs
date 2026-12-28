@@ -229,10 +229,16 @@ thread_local! {
 /// How long to go by what fitted beside an app's menus before trying all the hours again.
 const FITS_FOR: Duration = Duration::from_secs(30 * 60);
 
+/// The app whose menus are in the menu bar.
+fn front() -> String {
+    NSWorkspace::sharedWorkspace().frontmostApplication().and_then(|a| a.bundleIdentifier()).map(|b| b.to_string()).unwrap_or_default()
+}
+
 /// macOS takes an item out of the menu bar when the menus of the app in front need its room. The
 /// weather is there to be seen always, so it then gives up hours until it is back.
 pub fn watch_room(app: &AppHandle) {
     let Some(tray) = app.tray_by_id("main") else { return };
+    FRONT.set(front());
     let handle = app.clone();
     let _ = tray.with_inner_tray_icon(move |tray| {
         let window = tray.ns_status_item().zip(MainThreadMarker::new()).and_then(|(s, mtm)| s.button(mtm)?.window());
@@ -241,7 +247,7 @@ pub fn watch_room(app: &AppHandle) {
         let covered = block2::RcBlock::new(move |_: NonNull<NSNotification>| check_room(&app));
         let app = handle.clone();
         let switched = block2::RcBlock::new(move |_: NonNull<NSNotification>| {
-            let front = NSWorkspace::sharedWorkspace().frontmostApplication().and_then(|a| a.bundleIdentifier()).map(|b| b.to_string()).unwrap_or_default();
+            let front = front();
             let fits = FITS.with_borrow(|f| f.get(&front).filter(|(_, at)| at.elapsed() < FITS_FOR).map(|(n, _)| *n)).unwrap_or(usize::MAX);
             FRONT.set(front);
             if MOST.replace(fits) != fits {
@@ -336,6 +342,8 @@ pub fn show_item(tray: &TrayIcon, number: u64, item: Item, turns: Vec<Item>, too
     });
     *TOOLTIP.lock().unwrap() = tooltip;
     refit(tray);
+    // An item that never had room, such as at the start, does not report any change.
+    check_room(tray.app_handle());
 }
 
 fn render(status: &NSStatusItem, mtm: MainThreadMarker) {

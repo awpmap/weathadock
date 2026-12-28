@@ -81,9 +81,16 @@ settings "{\"locations\":[$one],\"activeZip\":\"60601\",\"launchAtLogin\":false}
 start; sleep 15; shot single bar
 /tmp/menubar || fail "The weather is not left of the play button."
 # Menus that need the room: hours go, the weather stays. Then all the hours come back.
-swiftc -o /tmp/crowd "$(dirname "$0")/crowd.swift" || exit 1
-/tmp/crowd 9 & sleep 6; shot crowded bar; crowded=$(/tmp/menubar) || { grep 'menu bar:' $log | tail; fail "The menus of an app pushed the weather out: $crowded"; }
-wait; sleep 3; echo "CROWDED $crowded; afterwards $(/tmp/menubar)"; grep 'no room' $log
+crowd=/tmp/Crowd.app/Contents; mkdir -p $crowd/MacOS
+swiftc -o $crowd/MacOS/Crowd "$(dirname "$0")/crowd.swift" || exit 1
+plutil -create xml1 $crowd/Info.plist
+plutil -insert CFBundleExecutable -string Crowd $crowd/Info.plist
+plutil -insert CFBundleIdentifier -string test.crowd $crowd/Info.plist
+before=$(/tmp/menubar)
+open -n /tmp/Crowd.app --args 12; sleep 8; shot crowded bar; crowded=$(/tmp/menubar) || { grep 'menu bar:' $log | tail; fail "The menus of an app pushed the weather out: $crowded"; }
+sleep 9; after=$(/tmp/menubar); echo "CROWDED $before; $crowded; $after"
+grep 'no room.*test.crowd' $log || fail "The menus of the test app did not crowd the menu bar."
+[ "$before" = "$after" ] || fail "The hours did not come back."
 pgrep -x WeathaDock >/dev/null || fail "The app stopped."
 stop
 

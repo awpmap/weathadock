@@ -1,4 +1,5 @@
 // Prints where WeathaDock's menu bar item is and fails unless it is directly left of Now Playing.
+// With "seen" it is enough that the item is there: in a crowded bar macOS leaves out Now Playing.
 // With "click" or "menu" it clicks the item instead, with the left or the right button.
 import CoreGraphics
 import Foundation
@@ -8,6 +9,10 @@ let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID)
 for w in windows where (w["kCGWindowLayer"] as? Int) == 25 {
   guard let b = w["kCGWindowBounds"] as? [String: Double], let name = w["kCGWindowName"] as? String else { continue }
   items[name] = (b["X"] ?? 0, b["Width"] ?? 0)
+}
+if CommandLine.arguments.last == "seen" {
+  print("WeathaDock", items["WeathaDock"].map { "at \($0.0), \($0.1) wide" } ?? "is missing")
+  exit(items["WeathaDock"] == nil ? 1 : 0)
 }
 guard let ours = items["WeathaDock"], let playing = items["NowPlaying"] else {
   print("not found among", items)

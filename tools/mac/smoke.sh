@@ -87,7 +87,7 @@ plutil -create xml1 $crowd/Info.plist
 plutil -insert CFBundleExecutable -string Crowd $crowd/Info.plist
 plutil -insert CFBundleIdentifier -string test.crowd $crowd/Info.plist
 before=$(/tmp/menubar)
-open -n /tmp/Crowd.app --args 12; sleep 8; shot crowded bar; crowded=$(/tmp/menubar) || { grep 'menu bar:' $log | tail; fail "The menus of an app pushed the weather out: $crowded"; }
+open -n /tmp/Crowd.app --args 12; sleep 8; shot crowded bar; crowded=$(/tmp/menubar seen) || { grep 'menu bar:' $log | tail; fail "The menus of an app pushed the weather out: $crowded"; }
 sleep 9; after=$(/tmp/menubar); echo "CROWDED $before; $crowded; $after"
 grep 'no room.*test.crowd' $log || fail "The menus of the test app did not crowd the menu bar."
 [ "$before" = "$after" ] || fail "The hours did not come back."

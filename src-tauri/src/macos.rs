@@ -222,6 +222,8 @@ thread_local! {
     /// How many hours the app in front leaves room for, and how many are drawn.
     static MOST: Cell<usize> = const { Cell::new(usize::MAX) };
     static SHOWN: Cell<usize> = const { Cell::new(0) };
+    /// Fewer hours did not help; wait for something to change.
+    static GAVE_UP: Cell<bool> = const { Cell::new(false) };
     /// The app in front, and what was found to fit beside the menus of the apps so far.
     static FRONT: RefCell<String> = const { RefCell::new(String::new()) };
     static FITS: RefCell<HashMap<String, (usize, Instant)>> = RefCell::new(HashMap::new());
@@ -244,12 +246,16 @@ pub fn watch_room(app: &AppHandle) {
         let window = tray.ns_status_item().zip(MainThreadMarker::new()).and_then(|(s, mtm)| s.button(mtm)?.window());
         let Some(window) = window else { return };
         let app = handle.clone();
-        let covered = block2::RcBlock::new(move |_: NonNull<NSNotification>| check_room(&app));
+        let covered = block2::RcBlock::new(move |_: NonNull<NSNotification>| {
+            GAVE_UP.set(false);
+            check_room(&app);
+        });
         let app = handle.clone();
         let switched = block2::RcBlock::new(move |_: NonNull<NSNotification>| {
             let front = front();
             let fits = FITS.with_borrow(|f| f.get(&front).filter(|(_, at)| at.elapsed() < FITS_FOR).map(|(n, _)| *n)).unwrap_or(usize::MAX);
             FRONT.set(front);
+            GAVE_UP.set(false);
             if MOST.replace(fits) != fits {
                 redraw(&app);
             }
@@ -276,8 +282,18 @@ fn check_room(app: &AppHandle) {
         let handle = app.clone();
         let _ = app.run_on_main_thread(move || {
             WAITING.store(false, Ordering::Relaxed);
+            if GAVE_UP.get() || !left_out(&handle) {
+                return;
+            }
             let count = SHOWN.get();
-            if count == 0 || !left_out(&handle) {
+            if count == 0 {
+                // It was not the hours: the screen is asleep or locked, or there is no room at all.
+                // Be ready with all of them for when the menu bar can be seen again.
+                crate::trace("menu bar: not visible even without the hours".into());
+                GAVE_UP.set(true);
+                MOST.set(usize::MAX);
+                FITS.with_borrow_mut(|f| f.remove(&FRONT.with_borrow(|f| f.clone())));
+                redraw(&handle);
                 return;
             }
             let fewer = count.saturating_sub(2);

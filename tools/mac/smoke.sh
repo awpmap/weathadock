@@ -11,7 +11,7 @@ swiftc -o /tmp/menubar "$(dirname "$0")/menubar.swift" || exit 1
 shot() { # name, [menu bar only], [a capture taken before]
   if [ -n "${3:-}" ]; then cp "$3" /tmp/s.png; else screencapture -x /tmp/s.png; fi
   local w; w=$(sips -g pixelWidth /tmp/s.png | awk '/pixelWidth/ {print $2}')
-  if [ "${2:-}" = bar ]; then sips -c 60 "$w" --cropOffset 1 1 /tmp/s.png --out /tmp/c.png >/dev/null
+  if [ "${2:-}" = bar ]; then sips -c 60 800 --cropOffset 1 $((w - 800)) /tmp/s.png --out /tmp/c.png >/dev/null
   else sips -s format jpeg -s formatOptions 80 /tmp/s.png --out /tmp/c.png >/dev/null; fi
   if [ -n "${SHOTS:-}" ]; then mkdir -p "$SHOTS"; cp /tmp/c.png "$SHOTS/$1.$([ "${2:-}" = bar ] && echo png || echo jpg)"; return; fi
   echo "SHOT-$1-BEGIN"; base64 -i /tmp/c.png | fold -w 4000; echo "SHOT-$1-END"

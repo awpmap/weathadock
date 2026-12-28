@@ -1,0 +1,15 @@
+name: Mac probe
+on:
+  push:
+    branches: [claude/project-thread-6bq6ts]
+permissions:
+  contents: read
+jobs:
+  p:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15, macos-latest, macos-14]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - run: sw_vers

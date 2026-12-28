@@ -796,7 +796,7 @@
       var blocked = function (b) { $('notices-off').hidden = !b; };
       sky.onNoticesBlocked(blocked);
       var ask = function () { if (settings && settings.alertNotifications) sky.getNoticesBlocked().then(blocked).catch(function () {}); else blocked(false); };
-      ask(); sky.onSettings(ask);
+      sky.getSettings().then(ask); sky.onSettings(ask);
       window.addEventListener('focus', ask);
       $('notices-open').addEventListener('click', function () { sky.openNoticeSettings(); });
     }

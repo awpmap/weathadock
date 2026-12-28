@@ -5,7 +5,9 @@ import AppKit
 let app = NSApplication.shared
 app.setActivationPolicy(.regular)
 let bar = NSMenu()
-for n in 0..<16 {
+// Leaves room for the reading and an hour or two beside what is always at the right.
+let menus = Int(((NSScreen.main?.frame.width ?? 1440) - 480) / 95)
+for n in 0..<menus {
   let item = NSMenuItem()
   item.submenu = NSMenu(title: "Long menu \(n)")
   item.submenu?.addItem(withTitle: "Item", action: nil, keyEquivalent: "")

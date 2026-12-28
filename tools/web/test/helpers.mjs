@@ -46,7 +46,7 @@ export function world(c, opts = {}) {
     [/\/forecast\/hourly$/, () => c.nws ? { properties: { periods: c.nws.hourly, elevation: { value: 181.1 } } } : 500],
     [/\/alerts\/active\?point=/, () => c.nws ? { features: c.nws.alerts } : 500],
     [/\/stations$/, () => stations],
-    [/\/stations\/[A-Z0-9]+\/observations\/latest$/, () => opts.report === undefined ? report : opts.report],
+    [/\/stations\/[A-Z0-9]+\/observations\/latest$/, (m) => opts.report === undefined ? report : typeof opts.report === "function" ? opts.report(m.input, report) : opts.report],
     [/^https:\/\/api\.open-meteo\.com\//, () => c.om ?? 500],
     [/^https:\/\/api\.zippopotam\.us\/us\/(\d{5})$/, (m) => m[1] === "60601" ? { places: [{ "place name": "Chicago", "state abbreviation": "IL", latitude: "41.8858", longitude: "-87.6181" }] } : m[1] === "62701" ? { places: [{ "place name": "Springfield", "state abbreviation": "IL", latitude: "39.8017", longitude: "-89.6437" }] } : 404],
     [/^https:\/\/geocoding-api\.open-meteo\.com\//, () => ({ results: [] })],

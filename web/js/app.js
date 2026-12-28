@@ -256,8 +256,8 @@
     var c = s.current, d = s.today || {};
     var hl = '<span>High <b>' + F.deg(d.high) + '</b></span><span>Low <b>' + F.deg(d.low) + '</b></span>' +
       (c.feelsLike != null && c.temp != null && Math.round(c.feelsLike) !== Math.round(c.temp) ? '<span>Feels like <b>' + F.deg(c.feelsLike) + '</b></span>' : '');
-    /* where and when "now" was measured; the time first, so a long name is cut before it */
-    var src = c.station && c.observedAt ? '<div class="hero-src">Measured ' + esc(F.when(c.observedAt, t, now)) + ' at ' + esc(c.station.name) + '</div>' : '';
+    /* where and when "now" was measured; the time first, so a long name is cut before it, and how far off, so the name is not taken for the place */
+    var src = c.station && c.observedAt ? '<div class="hero-src">Measured ' + esc(F.when(c.observedAt, t, now)) + ' at a station ' + away(c.station.miles) + ' (' + esc(c.station.name) + ')</div>' : '';
     var spoken = 'Now ' + (c.temp == null ? 'not reported' : F.whole(c.temp) + ' degrees') + ', ' + (c.condition || '') + '. High ' + (d.high == null ? 'not known' : F.whole(d.high)) + ', low ' + (d.low == null ? 'not known' : F.whole(d.low)) + '.';
     return '<section class="hero" aria-label="' + esc(spoken) + '"><div class="hero-temp" aria-hidden="true">' + (c.temp == null ? '–' : F.whole(c.temp) + '<sup>°</sup>') + '</div>' +
       '<div class="hero-icon" aria-hidden="true">' + I.wx(c.icon, c.isDay, { animated: !reduceMotion() }) + '</div>' +

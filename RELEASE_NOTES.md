@@ -1,3 +1,9 @@
+## WeathaDock 1.1.33
+
+**Fresher current conditions.** When the closest weather station's reading is more than an hour old, WeathaDock now uses the next station nearby that has a newer one.
+
+**Clearer about where it was measured.** The line under the conditions now says how far away the weather station is, so its name isn't mistaken for your location.
+
 ## WeathaDock 1.1.32
 
 **The same settings on Windows and Mac.** The Mac's menu bar can now show what the Windows taskbar shows: the conditions in words, today's high and low, and when rain or snow starts or stops. Turn them on in Settings, under Menu bar. The hours ahead have the same choices on both: off, 2, 4, 6 or 8.

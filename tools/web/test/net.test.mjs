@@ -94,6 +94,25 @@ test("a silent station never holds the forecast back more than 8 seconds", async
   assert.equal(st.current.station, null);
 });
 
+test("a late report gives way to a newer one from the next station, and stands when there is none", async () => {
+  /* between the two airports, nearer to Midway */
+  const between = { ...loc, lat: 41.86, lon: -87.81 };
+  const taken = (ages) => (url, report) => {
+    const id = url.split("/").at(-3);
+    return ages[id] == null ? 500 : { ...report, properties: { ...report.properties, timestamp: new Date(both.now - ages[id] * 60e3).toISOString() } };
+  };
+  const from = async (ages) => {
+    const { net, clock } = setup(both, { report: taken(ages) });
+    const c = (await settle(net.fetchWeather(between, null), clock)).current;
+    return c.station && c.station.id;
+  };
+  assert.equal(await from({ KMDW: 20, KORD: 5 }), "KMDW", "the nearest while it is recent");
+  assert.equal(await from({ KMDW: 82, KORD: 12 }), "KORD", "the next one when it is late");
+  assert.equal(await from({ KMDW: 82, KORD: 88 }), "KMDW", "the newest when all are late");
+  assert.equal(await from({ KMDW: 82 }), "KMDW", "a late one is better than none");
+  assert.equal(await from({ KMDW: 95 }), null, "too old to stand for now");
+});
+
 test("a station that stopped reporting for good is dropped", async () => {
   const { WD, net, clock, store } = setup(both, { fail: { "/observations/latest": 404 } });
   const all = WD.core.call("nearby_stations", { list: fixture("stations-chicago.json"), lat: loc.lat, lon: loc.lon }).length;

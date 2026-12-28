@@ -257,11 +257,12 @@
       (sub ? '<div class="inc-sub">' + esc(sub) + '</div>' : '') + body + '</div>';
   }
 
-  /* where and when "now" was measured, when a station's report is behind the numbers */
+  /* when and how far off "now" was measured, when a station's report is behind the numbers: the
+     station's name alone reads as if the app had the wrong place */
   function measuredLine(c, zone) {
     if (!c.station || !c.observedAt) return '';
     /* the time first: a long station name is cut short before the time is */
-    var text = 'Measured ' + U.when(c.observedAt, zone, new Date(U.now(state)).toISOString()) + ' at ' + c.station.name;
+    var text = 'Measured ' + U.when(c.observedAt, zone, new Date(U.now(state)).toISOString()) + ' at a station ' + away(c.station.miles) + ' (' + c.station.name + ')';
     return '<div class="ov-src" title="' + esc(text) + '">' + esc(text) + '</div>';
   }
   function away(miles) {

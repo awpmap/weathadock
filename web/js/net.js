@@ -84,8 +84,10 @@
       });
     }
 
-    /* The latest report of an official station that may speak for the place, or null. */
-    function fetchReading(loc, ground) {
+    /* The latest report of an official station that may speak for the place, or null: the nearest
+       one that reported within the hour, else the newest. `held.late` keeps the best late one, for
+       when time runs out. */
+    function fetchReading(loc, ground, held) {
       var zip = loc.zip;
       var known = fresh(mem.stations[zip]) ? mem.stations[zip].list : null;
       var list;
@@ -103,11 +105,13 @@
         var level = core('level_stations', { stations: stations, ground: ground }).slice(0, 3);
         var i = 0;
         function next() {
-          if (i >= level.length) return null;
+          if (i >= level.length) return held.late;
           var st = level[i++];
           return getJson('https://api.weather.gov/stations/' + encodeURIComponent(st.id) + '/observations/latest', GEO, 0).then(function (report) {
             var r = core('read_station', { report: report, station: st, now: io.now() });
-            return r.reading ? r.reading : next();
+            if (r.reading && r.recent) return r.reading;
+            if (r.reading && !(held.late && held.late.at >= r.reading.at)) held.late = r.reading;
+            return next();
           }, function (e) {
             if (e && e.notFound && mem.stations[zip]) {
               /* the service lists stations that stopped reporting for good */
@@ -140,7 +144,8 @@
         if (nws || om) {
           var ground = core('ground_elevation', { nws: nws, om: om });
           /* the station is asked last and gets 8 seconds at most: a silent one never holds the forecast back */
-          reading = within(8000, fetchReading(loc, ground));
+          var held = { late: null };
+          reading = within(8000, fetchReading(loc, ground, held)).then(function (rd) { return rd || held.late; });
         }
         return reading.then(function (rd) {
           var st = core('build_state', { loc: loc, nws: nws, om: om, reading: rd, now: io.now(), previous: previous || null });

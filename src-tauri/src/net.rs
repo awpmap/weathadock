@@ -7,6 +7,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use serde_json::{json, Value};
+use tokio::time::{timeout_at, Instant};
 use weathadock_core::weather::{self, NwsData, Reading, Station};
 
 const GEO: &str = "application/geo+json";
@@ -122,16 +123,17 @@ impl Net {
     }
 
     /// The latest report of an official station that can speak for a place: the nearest one
-    /// that stands about as high as the place (`ground`, in metres) and has reported lately.
-    /// `None` when there is no such station; the modelled conditions are shown then.
-    async fn fetch_reading(&self, loc: &Value, ground: Option<f64>) -> Option<Reading> {
+    /// that stands about as high as the place (`ground`, in metres) and has reported within the
+    /// hour, else the one with the newest report. `None` when no station has a usable one by
+    /// `until`; the modelled conditions are shown then.
+    async fn fetch_reading(&self, loc: &Value, ground: Option<f64>, until: Instant) -> Option<Reading> {
         let zip = loc["zip"].as_str()?;
         let known = self.stations.lock().ok()?.get(zip).cloned();
         let stations = match known {
             Some(list) => list,
             None => {
                 let url = self.points.lock().ok()?.get(zip)?.stations.clone()?;
-                let list = self.get_json(&url, GEO, 0).await.ok()?;
+                let list = timeout_at(until, self.get_json(&url, GEO, 0)).await.ok()?.ok()?;
                 let near = weather::nearby_stations(&list, loc["lat"].as_f64()?, loc["lon"].as_f64()?);
                 let names: Vec<String> = near.iter().map(|s| format!("{} {:.0} km", s.id, s.km)).collect();
                 crate::trace(format!("stations in reach: {}", if names.is_empty() { "none".into() } else { names.join(", ") }));
@@ -140,10 +142,19 @@ impl Net {
             }
         };
         // The nearest first; a neighbour only while the nearer ones have nothing fresh to say.
+        let mut late: Option<Reading> = None;
         for station in stations.iter().filter(|s| s.level_with(ground)).take(3) {
             let url = format!("https://api.weather.gov/stations/{}/observations/latest", station.id);
-            let why = match self.get_json(&url, GEO, 0).await {
-                Ok(report) => match weather::read_station(&report, station, chrono_now_ms()) {
+            // Out of time: a late report in hand is better than none.
+            let Ok(answer) = timeout_at(until, self.get_json(&url, GEO, 0)).await else { break };
+            let now = chrono_now_ms();
+            let why = match answer {
+                Ok(report) => match weather::read_station(&report, station, now) {
+                    Ok(reading) if !reading.recent(now) => {
+                        let why = format!("its report is {} minutes old, looking for a newer one", (now - reading.at) / 60_000);
+                        late = Some(Reading::newer(late, reading));
+                        why
+                    }
                     Ok(reading) => {
                         crate::trace(format!("now: measured at {} ({}), {}", station.id, station.name, describe(&reading)));
                         return Some(reading);
@@ -161,7 +172,10 @@ impl Net {
             };
             crate::trace(format!("now: not from {}, {why}", station.id));
         }
-        None
+        if let Some(r) = &late {
+            crate::trace(format!("now: measured at {} ({}), {}", r.station.id, r.station.name, describe(r)));
+        }
+        late
     }
 
     /// Fetch everything for a place. `Err` only when neither forecast source answered.
@@ -172,12 +186,12 @@ impl Net {
         let (nws, om) = tokio::join!(self.fetch_nws(loc), self.get_json(&om_url, "application/json", 1));
         let om = om.ok();
         // The station is asked last: which one may speak for the place depends on how high the
-        // place lies, and the forecasts say that. It is one small request, and it gets a few
+        // place lies, and the forecasts say that. It is a small request or two, and they get a few
         // seconds at most, so a silent station never holds the forecast back.
         let mut reading = None;
         if nws.is_some() || om.is_some() {
             let ground = weather::ground_elevation(nws.as_ref(), om.as_ref());
-            reading = tokio::time::timeout(Duration::from_secs(8), self.fetch_reading(loc, ground)).await.ok().flatten();
+            reading = self.fetch_reading(loc, ground, Instant::now() + Duration::from_secs(8)).await;
         }
         let now = chrono_now_ms();
         weather::build_state(loc, nws.as_ref(), om.as_ref(), reading.as_ref(), now, previous)

@@ -1,0 +1,21 @@
+name: Probe
+on:
+  push:
+    branches: [claude/project-thread-6bq6ts]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          for u in \
+            "https://circleci.com/api/v2/workflow/0239cb8f-edee-4083-b37f-9b3597db0d29" \
+            "https://circleci.com/api/v2/workflow/0239cb8f-edee-4083-b37f-9b3597db0d29/job" \
+            "https://circleci.com/api/v1.1/project/github/awpmap/weathadock?limit=2&shallow=true"; do
+            echo "== $u"; curl -s -w '\n%{http_code}\n' "$u" | head -c 1500
+          done
+          n=$(curl -s https://circleci.com/api/v2/workflow/0239cb8f-edee-4083-b37f-9b3597db0d29/job | jq -r '.items[0].job_number')
+          echo "job $n"
+          curl -s "https://circleci.com/api/v2/project/gh/awpmap/weathadock/$n/artifacts" | tee a.json | head -c 1500
+          for u in $(jq -r '.items[].url | select(contains("/mac/"))' a.json); do curl -sL -o f -w "%{http_code} %{size_download} $u\n" "$u"; file f; done

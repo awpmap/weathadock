@@ -1,0 +1,49 @@
+name: Mac try
+on:
+  push:
+    branches: [claude/project-thread-6bq6ts]
+permissions:
+  contents: read
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2]
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: npm ci
+      - run: cargo fetch --locked --target aarch64-apple-darwin
+      # CI is off because the bundler skips the disk image's layout where it is on.
+      - name: Build
+        run: CI=false npm run build
+      - name: Collect the disk image and the update package
+        shell: bash
+        run: |
+          version=$(jq -r .version src-tauri/tauri.conf.json)
+          mkdir -p mac
+          cp target/release/bundle/dmg/*.dmg mac/
+          COPYFILE_DISABLE=1 tar -czf "mac/WeathaDock_${version}_aarch64.app.tar.gz" -C target/release/bundle/macos WeathaDock.app
+          codesign --verify --deep --strict --verbose=2 target/release/bundle/macos/WeathaDock.app
+          ls -l mac target/release/weathadock
+      - name: Check that an update unpacks and takes the app's place
+        run: WEATHADOCK_TEST_ARCHIVE="$(ls "$PWD"/mac/*.app.tar.gz)" cargo test --release --locked -p weathadock
+      - name: Smoke test
+        run: bash tools/mac/smoke.sh mac/*.dmg
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: WeathaDock-mac-${{ matrix.n }}
+          path: mac/
+          if-no-files-found: error

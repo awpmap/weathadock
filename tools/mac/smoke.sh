@@ -17,11 +17,11 @@ shot() { # name, [menu bar only], [a capture taken before]
   echo "SHOT-$1-BEGIN"; base64 -i /tmp/c.png | fold -w 4000; echo "SHOT-$1-END"
 }
 fail() { echo "::error::$1"; shot failure; cat "$log" 2>/dev/null; cat "$dir/crash.log" 2>/dev/null; exit 1; }
-stop() { pkill -x weathadock; sleep 2; }
+stop() { pkill -x WeathaDock; sleep 2; }
 start() { open --env WEATHADOCK_LOG=$log /Applications/WeathaDock.app; }
 settings() { mkdir -p "$dir"; echo "$1" > "$dir/settings.json"; }
 memory() { # the app, and the web processes that belong to it (this runner has no others)
-  echo "MEMORY $1: $(ps -axo pid=,comm= | grep -E 'MacOS/weathadock|WebKit\.(WebContent|GPU|Networking)' | while read -r pid comm; do echo "$(basename "$comm") $(footprint "$pid" 2>/dev/null | awk '/phys_footprint:/ {print $2 $3; exit}')"; done | tr '\n' ' ')"
+  echo "MEMORY $1: $(ps -axo pid=,comm= | grep -E 'MacOS/WeathaDock|WebKit\.(WebContent|GPU|Networking)' | while read -r pid comm; do echo "$(basename "$comm") $(footprint "$pid" 2>/dev/null | awk '/phys_footprint:/ {print $2 $3; exit}')"; done | tr '\n' ' ')"
 }
 one='{"zip":"60601","city":"Chicago","state":"IL","lat":41.8858,"lon":-87.6181}'
 two='{"zip":"80202","city":"Denver","state":"CO","lat":39.7516,"lon":-104.9977}'
@@ -37,9 +37,16 @@ open /Volumes/WeathaDock; sleep 4; shot dmg
 osascript -e 'tell application "Finder" to close every window' >/dev/null 2>&1
 open --env WEATHADOCK_LOG=$log /Volumes/WeathaDock/WeathaDock.app; sleep 10
 [ -d /Applications/WeathaDock.app ] || fail "The app did not move to Applications."
-pgrep -lf /Applications/WeathaDock.app/Contents/MacOS/weathadock || fail "The app is not running from Applications."
+pgrep -lf /Applications/WeathaDock.app/Contents/MacOS/WeathaDock || fail "The app is not running from Applications."
 hdiutil detach /Volumes/WeathaDock -force >/dev/null
 shot setup
+# The first start, as a person goes through it.
+if osascript -e 'tell application "System Events" to keystroke "60601"' -e 'delay 4'; then
+  shot setup-zip
+  osascript -e 'tell application "System Events" to key code 36'; sleep 8
+  shot setup-done
+  grep -q '"60601"' "$dir/settings.json" || fail "The setup did not save the place."
+fi
 
 # Two places that take turns.
 stop; settings "{\"locations\":[$one,$two],\"activeZip\":\"60601\",\"rotate\":[\"60601\",\"80202\"],\"launchAtLogin\":true}"
@@ -53,14 +60,16 @@ grep -q '"Chicago' $log && grep -q '"Denver' $log || fail "The two places did no
 shot notification
 ls ~/Library/LaunchAgents; plutil -p ~/Library/LaunchAgents/WeathaDock.plist
 memory "menu bar only"
-t0=$(ps -o time= -p "$(pgrep -x weathadock)"); sleep 20; echo "PROCESSOR time over 20 s: $t0 -> $(ps -o time= -p "$(pgrep -x weathadock)")"
-start; sleep 8; shot window
+t0=$(ps -o time= -p "$(pgrep -x WeathaDock)"); sleep 20; echo "PROCESSOR time over 20 s: $t0 -> $(ps -o time= -p "$(pgrep -x WeathaDock)")"
+/tmp/menubar menu; sleep 2; shot menu
+osascript -e 'tell application "System Events" to key code 53'; sleep 1
+/tmp/menubar click; sleep 8; shot window
 memory "window open"
 # Command-Q closes the window and leaves the weather where it is.
 if osascript -e 'tell application "System Events" to keystroke "," using command down' -e 'delay 2'; then
   shot settings
   osascript -e 'tell application "System Events" to keystroke "q" using command down'; sleep 6
-  pgrep -x weathadock >/dev/null || fail "Command-Q ended the app."
+  pgrep -x WeathaDock >/dev/null || fail "Command-Q ended the app."
   shot closed; memory "window closed again"
 fi
 stop
@@ -69,7 +78,7 @@ stop
 settings "{\"locations\":[$one],\"activeZip\":\"60601\",\"launchAtLogin\":false}"
 start; sleep 15; shot single bar
 /tmp/menubar || fail "The weather is not beside the play button."
-pgrep -x weathadock >/dev/null || fail "The app stopped."
+pgrep -x WeathaDock >/dev/null || fail "The app stopped."
 stop
 
 # An alert, from a kept forecast: it shows until the first refresh replaces it.

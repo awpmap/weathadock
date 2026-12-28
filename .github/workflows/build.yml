@@ -506,7 +506,7 @@ jobs:
           cp target/release/bundle/dmg/*.dmg mac/
           COPYFILE_DISABLE=1 tar -czf "mac/WeathaDock_${version}_aarch64.app.tar.gz" -C target/release/bundle/macos WeathaDock.app
           codesign --verify --deep --strict --verbose=2 target/release/bundle/macos/WeathaDock.app
-          ls -l mac target/release/weathadock
+          ls -l mac target/release/bundle/macos/WeathaDock.app/Contents/MacOS
       - name: Check that an update unpacks and takes the app's place
         run: WEATHADOCK_TEST_ARCHIVE="$(ls "$PWD"/mac/*.app.tar.gz)" cargo test --release --locked -p weathadock
       - name: Smoke test

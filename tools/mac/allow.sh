@@ -32,6 +32,8 @@ failed=0
 screencapture -x /tmp/allowed.png && sips -g pixelWidth -g pixelHeight /tmp/allowed.png || failed=1
 osascript -e 'with timeout of 10 seconds' -e 'tell application "Finder" to get name of startup disk' -e 'end timeout' || failed=1
 osascript -e 'with timeout of 10 seconds' -e 'tell application "System Events" to key code 53' -e 'end timeout' || failed=1
+# The first screenshot brings up one more question, which would cover the app in all the others.
+osascript -e 'with timeout of 10 seconds' -e 'tell application "System Events" to tell process "UserNotificationCenter" to click button "Allow" of window 1' -e 'end timeout' || echo "No question to answer."
 if [ $failed = 1 ]; then
   for db in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do
     sudo sqlite3 "$db" "select service,client,client_type,auth_value,indirect_object_identifier from access where client like '%agent'" || true

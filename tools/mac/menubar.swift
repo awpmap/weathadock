@@ -1,4 +1,5 @@
 // Prints where WeathaDock's menu bar item is and fails unless it is right beside Now Playing.
+// With "click" or "menu" it clicks the item instead, with the left or the right button.
 import CoreGraphics
 import Foundation
 
@@ -11,6 +12,16 @@ for w in windows where (w["kCGWindowLayer"] as? Int) == 25 {
 guard let ours = items["WeathaDock"], let playing = items["NowPlaying"] else {
   print("not found among", items)
   exit(1)
+}
+if CommandLine.arguments.count > 1 {
+  let menu = CommandLine.arguments[1] == "menu"
+  let spot = CGPoint(x: ours.0 + ours.1 / 2, y: 12)
+  let types: [CGEventType] = menu ? [.rightMouseDown, .rightMouseUp] : [.leftMouseDown, .leftMouseUp]
+  for type in types {
+    CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: spot, mouseButton: menu ? .right : .left)?.post(tap: .cghidEventTap)
+    usleep(80_000)
+  }
+  exit(0)
 }
 print("WeathaDock at \(ours.0), \(ours.1) wide; Now Playing at \(playing.0), \(playing.1) wide")
 exit(abs(playing.0 + playing.1 - ours.0) < 2 ? 0 : 1)

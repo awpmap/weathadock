@@ -35,7 +35,7 @@ jobs:
             cp target/release/bundle/dmg/*.dmg mac/
             COPYFILE_DISABLE=1 tar -czf "mac/WeathaDock_${version}_aarch64.app.tar.gz" -C target/release/bundle/macos WeathaDock.app
             codesign --verify --deep --strict --verbose=2 target/release/bundle/macos/WeathaDock.app
-            ls -l mac target/release/weathadock
+            ls -l mac target/release/bundle/macos/WeathaDock.app/Contents/MacOS
       - store_artifacts:
           path: mac
           destination: mac
@@ -71,7 +71,7 @@ jobs:
           name: Screenshots, disk image and setup
           when: always
           command: |
-            cd /tmp/shots && for f in dmg.jpg setup.jpg failure.jpg; do
+            cd /tmp/shots && for f in dmg.jpg setup.jpg setup-zip.jpg setup-done.jpg failure.jpg; do
               [ -f "$f" ] || continue
               case $f in *.png) c=$f ;; *) c=/tmp/small.jpg; sips -Z 1300 -s format jpeg -s formatOptions 55 "$f" --out $c >/dev/null ;; esac
               echo "SHOT-${f%.*}-BEGIN"; base64 -i $c | fold -w 4000; echo "SHOT-${f%.*}-END"
@@ -80,7 +80,7 @@ jobs:
           name: Screenshots, windows
           when: always
           command: |
-            cd /tmp/shots && for f in window.jpg settings.jpg; do
+            cd /tmp/shots && for f in menu.jpg window.jpg settings.jpg; do
               [ -f "$f" ] || continue
               case $f in *.png) c=$f ;; *) c=/tmp/small.jpg; sips -Z 1300 -s format jpeg -s formatOptions 55 "$f" --out $c >/dev/null ;; esac
               echo "SHOT-${f%.*}-BEGIN"; base64 -i $c | fold -w 4000; echo "SHOT-${f%.*}-END"

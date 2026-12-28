@@ -280,7 +280,7 @@ mod tests {
         std::fs::copy(archive, dir.join("a.tar.gz")).unwrap();
         let fresh = unpack(&dir.join("a.tar.gz")).expect("a whole app");
         crate::macos::replace_app(&home, &fresh).unwrap();
-        assert!(home.join("Contents/MacOS/weathadock").exists() && !home.join("old").exists());
+        assert!(home.join("Contents/MacOS/WeathaDock").exists() && !home.join("old").exists());
         std::fs::write(dir.join("bad.tar.gz"), "not an archive").unwrap();
         assert!(unpack(&dir.join("bad.tar.gz")).is_none());
         let _ = std::fs::remove_dir_all(&dir);

@@ -1,0 +1,17 @@
+name: Probe
+on:
+  push:
+    branches: [claude/project-thread-6bq6ts]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          CIRCLECI_TOKEN: ${{ secrets.CIRCLECI_TOKEN }}
+        run: |
+          bash tools/mac/from-circleci.sh "$(gh api repos/$REPO/git/commits/4291708c247e0cc611cc78496e65a9cceb9c0dd0 --jq .tree.sha)" 1.1.30 mac

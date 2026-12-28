@@ -1,0 +1,99 @@
+# Builds and tests the Mac app. The Windows app and the releases are built by GitHub Actions.
+version: 2.1
+
+functions:
+  setup-node: github.com/circleci-functions/setup-node@v0.7.0
+  setup-rust: github.com/circleci-functions/setup-rust@v0.2.0
+
+jobs:
+  mac:
+    macos:
+      xcode: 26.5.0
+    resource_class: m4pro.medium
+    steps:
+      - checkout
+      - setup-node:
+          with:
+            node-version: "22"
+      - setup-rust:
+          with:
+            toolchain: stable
+      - run: sw_vers && npm ci
+      # CI is off because the bundler skips the disk image's layout where it is on.
+      - run:
+          name: Build
+          command: CI=false npm run build
+          no_output_timeout: 20m
+      - run:
+          name: Collect the disk image and the update package
+          command: |
+            version=$(jq -r .version src-tauri/tauri.conf.json)
+            mkdir -p mac
+            cp target/release/bundle/dmg/*.dmg mac/
+            COPYFILE_DISABLE=1 tar -czf "mac/WeathaDock_${version}_aarch64.app.tar.gz" -C target/release/bundle/macos WeathaDock.app
+            codesign --verify --deep --strict --verbose=2 target/release/bundle/macos/WeathaDock.app
+            ls -l mac target/release/weathadock
+      - store_artifacts:
+          path: mac
+          destination: mac
+      - run:
+          name: Check that an update unpacks and takes the app's place
+          command: WEATHADOCK_TEST_ARCHIVE="$(ls "$PWD"/mac/*.app.tar.gz)" cargo test --release --locked -p weathadock
+      - run:
+          name: Smoke test
+          command: SHOTS=/tmp/shots bash tools/mac/smoke.sh mac/*.dmg
+      - run:
+          name: Can any app notify here
+          when: always
+          command: |
+            mkdir -p /tmp/shots /Applications/Probe.app/Contents/MacOS
+            swiftc -o /Applications/Probe.app/Contents/MacOS/Probe tools/mac/notice.swift
+            /usr/libexec/PlistBuddy -c 'Add :CFBundleIdentifier string app.weathadock.probe' -c 'Add :CFBundleExecutable string Probe' -c 'Add :CFBundleName string Probe' -c 'Add :CFBundlePackageType string APPL' /Applications/Probe.app/Contents/Info.plist
+            codesign -s - --force /Applications/Probe.app
+            open -o /tmp/probe.txt /Applications/Probe.app; sleep 5; screencapture -x /tmp/p.png; sips -s format jpeg /tmp/p.png --out /tmp/shots/probe.jpg >/dev/null; sleep 7; cat /tmp/probe.txt
+            log show --last 6m --style compact --predicate 'process == "usernoted" OR process == "NotificationCenter" OR process == "usernotificationsd"' 2>/dev/null | grep -i 'weathadock' | cut -c1-300 | head -40 || true
+      - store_artifacts:
+          path: /tmp/shots
+          destination: shots
+      - run:
+          name: Screenshots, menu bar
+          when: always
+          command: |
+            cd /tmp/shots && for f in *.png; do
+              [ -f "$f" ] || continue
+              case $f in *.png) c=$f ;; *) c=/tmp/small.jpg; sips -Z 1300 -s format jpeg -s formatOptions 55 "$f" --out $c >/dev/null ;; esac
+              echo "SHOT-${f%.*}-BEGIN"; base64 -i $c | fold -w 4000; echo "SHOT-${f%.*}-END"
+            done
+      - run:
+          name: Screenshots, disk image and setup
+          when: always
+          command: |
+            cd /tmp/shots && for f in dmg.jpg setup.jpg failure.jpg; do
+              [ -f "$f" ] || continue
+              case $f in *.png) c=$f ;; *) c=/tmp/small.jpg; sips -Z 1300 -s format jpeg -s formatOptions 55 "$f" --out $c >/dev/null ;; esac
+              echo "SHOT-${f%.*}-BEGIN"; base64 -i $c | fold -w 4000; echo "SHOT-${f%.*}-END"
+            done
+      - run:
+          name: Screenshots, windows
+          when: always
+          command: |
+            cd /tmp/shots && for f in window.jpg settings.jpg; do
+              [ -f "$f" ] || continue
+              case $f in *.png) c=$f ;; *) c=/tmp/small.jpg; sips -Z 1300 -s format jpeg -s formatOptions 55 "$f" --out $c >/dev/null ;; esac
+              echo "SHOT-${f%.*}-BEGIN"; base64 -i $c | fold -w 4000; echo "SHOT-${f%.*}-END"
+            done
+      - run:
+          name: Screenshots, notices
+          when: always
+          command: |
+            cd /tmp/shots && for f in notification.jpg closed.jpg probe.jpg; do
+              [ -f "$f" ] || continue
+              case $f in *.png) c=$f ;; *) c=/tmp/small.jpg; sips -Z 1300 -s format jpeg -s formatOptions 55 "$f" --out $c >/dev/null ;; esac
+              echo "SHOT-${f%.*}-BEGIN"; base64 -i $c | fold -w 4000; echo "SHOT-${f%.*}-END"
+            done
+
+workflows:
+  mac:
+    when: pipeline.git.branch == "claude/project-thread-6bq6ts"
+    jobs:
+      - mac

@@ -1,6 +1,7 @@
 #!/bin/bash
 # Installs the disk image on a Mac runner the way a person would, starts the app and checks what
-# the menu bar shows. Screenshots go into the log as base64, between SHOT-<name>-BEGIN and -END.
+# the menu bar shows. Screenshots go into the folder SHOTS, or without one into the log as base64,
+# between SHOT-<name>-BEGIN and -END.
 set -u
 dmg=$1
 dir="$HOME/Library/Application Support/app.weathadock.desktop"
@@ -12,6 +13,7 @@ shot() { # name, [menu bar only]
   local w; w=$(sips -g pixelWidth /tmp/s.png | awk '/pixelWidth/ {print $2}')
   if [ "${2:-}" = bar ]; then sips -c 60 "$w" --cropOffset 1 1 /tmp/s.png --out /tmp/c.png >/dev/null
   else sips -s format jpeg -s formatOptions 80 /tmp/s.png --out /tmp/c.png >/dev/null; fi
+  if [ -n "${SHOTS:-}" ]; then mkdir -p "$SHOTS"; cp /tmp/c.png "$SHOTS/$1.$([ "${2:-}" = bar ] && echo png || echo jpg)"; return; fi
   echo "SHOT-$1-BEGIN"; base64 -i /tmp/c.png | fold -w 4000; echo "SHOT-$1-END"
 }
 fail() { echo "::error::$1"; shot failure; cat "$log" 2>/dev/null; cat "$dir/crash.log" 2>/dev/null; exit 1; }

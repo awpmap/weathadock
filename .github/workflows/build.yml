@@ -478,9 +478,13 @@ jobs:
           retention-days: 30
   # The Mac app, for Apple silicon. It is signed without a paid Apple account ("ad hoc"), so macOS
   # asks the person to allow it the first time.
+  # On macOS 15 because its machines are free far sooner, with the tools of macOS 26 so that the app
+  # looks right there. CircleCI tests the same app on macOS 26 itself.
   mac:
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 40
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:

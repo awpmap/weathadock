@@ -1,4 +1,4 @@
-## WeathaDock 1.1.30
+## WeathaDock 1.1.31
 
 **WeathaDock for Mac.** The temperature sits in the menu bar, left of the play button, with the sky's own symbol and the next 8 hours (Settings has 4, 6 or none). An active alert turns the symbol into a warning triangle with a few words about it. Click for the full forecast. Needs a Mac with Apple silicon and macOS 12 or later: download the file ending in `.dmg`.
 

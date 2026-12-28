@@ -3,8 +3,8 @@
 
 use serde_json::{json, Map, Value};
 
-const PUBLIC_KEYS: [&str; 18] = [
-    "rotate", "menuBarHours",
+const PUBLIC_KEYS: [&str; 17] = [
+    "rotate",
     "glass", "layout", "widget", "widgetSet", "lockPosition", "snapToEdges", "widgetOnTop", "widgetOpacity",
     "coveredMode", "placement", "taskbar", "showWidget", "launchAtLogin", "alertNotifications", "refreshMinutes", "zip",
 ];
@@ -30,13 +30,12 @@ pub fn defaults() -> Value {
         "version": 3,
         "locations": [], "activeZip": null,
         "rotate": [],               // zips of the places that take turns on the taskbar or in the menu bar
-        "menuBarHours": 8,          // upcoming hours beside the temperature in the Mac's menu bar
         "glass": "none",            // widget style: none (fully transparent) | clear (tinted) | frosted
         "layout": "full",           // preset the widget started from, or "custom"
         "widget": widget_defaults(),
         "widgetSet": false,         // false until a widget config has been chosen (lets v1 layouts migrate)
         "placement": "desktop",     // where the weather lives: desktop widget | docked on the taskbar
-        "taskbar": taskbar_defaults(), // what the docked taskbar strip shows
+        "taskbar": taskbar_defaults(), // what the docked taskbar strip, or the Mac's menu bar, shows
         "coveredMode": "tray",      // while apps cover the widget: tray temperature | taskbar pill
         "showWidget": true, "lockPosition": false, "snapToEdges": true, "widgetOnTop": false, "widgetOpacity": 100,
         "launchAtLogin": true, "alertNotifications": true, "refreshMinutes": 10,
@@ -74,9 +73,14 @@ pub fn sanitize_widget(input: &Value, base: &Value) -> Value {
     out
 }
 
-/// What the docked taskbar strip shows.
+/// What the docked taskbar strip shows, or the Mac's menu bar. The choices are the same on both. A
+/// menu bar is shared with the menus of the app in front, so there the words start switched off.
 pub fn taskbar_defaults() -> Value {
-    json!({ "condition": true, "highLow": true, "hint": true, "hours": 4 })
+    strip_defaults(cfg!(target_os = "macos"))
+}
+
+fn strip_defaults(mac: bool) -> Value {
+    json!({ "condition": !mac, "highLow": !mac, "hint": !mac, "hours": 8 })
 }
 
 /// Merge a (possibly partial or hand-edited) taskbar strip config over `current`.
@@ -87,7 +91,7 @@ pub fn sanitize_taskbar(input: &Value, current: &Value) -> Value {
         let v = input[key].as_bool().or(current[key].as_bool()).or(fallback[key].as_bool()).unwrap_or(true);
         out.insert(key.to_string(), json!(v));
     }
-    let hours = [&input["hours"], &current["hours"]].into_iter().find_map(|v| v.as_i64().filter(|n| [0, 2, 4, 6].contains(n))).unwrap_or(4);
+    let hours = [&input["hours"], &current["hours"]].into_iter().find_map(|v| v.as_i64().filter(|n| [0, 2, 4, 6, 8].contains(n))).unwrap_or(8);
     out.insert("hours".into(), json!(hours));
     Value::Object(out)
 }
@@ -104,7 +108,6 @@ pub fn sanitize_patch(patch: &Value, current: &Value) -> Map<String, Value> {
     pick("coveredMode", &[json!("taskbar"), json!("tray")]);
     pick("placement", &[json!("desktop"), json!("taskbar")]);
     pick("refreshMinutes", &[json!(5), json!(10), json!(15), json!(30)]);
-    pick("menuBarHours", &[json!(0), json!(4), json!(6), json!(8)]);
     for key in ["showWidget", "launchAtLogin", "alertNotifications", "lockPosition", "snapToEdges", "widgetOnTop"] {
         if let Some(b) = patch[key].as_bool() {
             out.insert(key.to_string(), json!(b));
@@ -142,6 +145,10 @@ fn valid_place(place: &Value) -> bool {
 
 /// Merge a stored settings file over the defaults and bring older formats up to date.
 pub fn load(stored: Option<Value>) -> Value {
+    load_on(cfg!(target_os = "macos"), stored)
+}
+
+fn load_on(mac: bool, stored: Option<Value>) -> Value {
     let mut data = defaults();
     let Some(Value::Object(stored)) = stored else { return data };
     let had_single_location = stored.contains_key("location"); // the very first preview build
@@ -171,6 +178,12 @@ pub fn load(stored: Option<Value>) -> Value {
         o.remove("zip");
         o.remove("lastSeenVersion");
         o.remove("mouseBattery"); // removed in 1.1.29
+        // Up to 1.1.31 the Mac had the hours alone, and the strip's choices stood unused in its file.
+        if let (Some(hours), true) = (o.remove("menuBarHours"), mac) {
+            let mut strip = strip_defaults(mac);
+            strip["hours"] = hours;
+            o.insert("taskbar".into(), strip);
+        }
     }
     data["widget"] = sanitize_widget(&data["widget"].clone(), &widget_defaults());
     data["taskbar"] = sanitize_taskbar(&data["taskbar"].clone(), &taskbar_defaults());
@@ -181,7 +194,7 @@ pub fn load(stored: Option<Value>) -> Value {
     let clean = sanitize_patch(&data.clone(), &data);
     let fallback = defaults();
     for key in ["glass", "coveredMode", "placement", "refreshMinutes", "showWidget", "launchAtLogin", "alertNotifications",
-        "lockPosition", "snapToEdges", "widgetOnTop", "widgetOpacity", "layout", "rotate", "menuBarHours"] {
+        "lockPosition", "snapToEdges", "widgetOnTop", "widgetOpacity", "layout", "rotate"] {
         data[key] = clean.get(key).cloned().unwrap_or_else(|| fallback[key].clone());
     }
     if !data["notifiedAlerts"].is_array() {
@@ -248,11 +261,9 @@ mod tests {
 
     #[test]
     fn rejects_bad_values() {
-        let d = load(Some(json!({ "glass": "neon", "menuBarHours": 5, "refreshMinutes": 1, "widgetOpacity": 5, "widget": { "size": "huge", "show": { "daily": false, "evil": true } } })));
+        let d = load(Some(json!({ "glass": "neon", "refreshMinutes": 1, "widgetOpacity": 5, "widget": { "size": "huge", "show": { "daily": false, "evil": true } } })));
         assert_eq!(d["glass"], "none");
         assert_eq!(d["refreshMinutes"], 10);
-        assert_eq!(d["menuBarHours"], 8);
-        assert_eq!(sanitize_patch(&json!({ "menuBarHours": 0 }), &d)["menuBarHours"], 0);
         assert_eq!(d["widgetOpacity"], 30);
         assert_eq!(d["widget"]["size"], "medium");
         assert_eq!(d["widget"]["show"]["daily"], false);
@@ -296,8 +307,17 @@ mod tests {
     #[test]
     fn taskbar_strip_config_is_merged_and_validated() {
         let d = load(Some(json!({ "taskbar": { "hours": 9, "hint": false } })));
-        assert_eq!(d["taskbar"], json!({ "condition": true, "highLow": true, "hint": false, "hours": 4 }));
+        assert_eq!(d["taskbar"], json!({ "condition": true, "highLow": true, "hint": false, "hours": 8 }));
         let p = sanitize_patch(&json!({ "taskbar": { "hours": 6 } }), &d);
         assert_eq!(p["taskbar"], json!({ "condition": true, "highLow": true, "hint": false, "hours": 6 }));
+    }
+
+    #[test]
+    fn the_hours_of_the_first_mac_versions_are_kept() {
+        let old = json!({ "menuBarHours": 4, "taskbar": { "condition": true, "highLow": true, "hint": true, "hours": 6 } });
+        let mac = load_on(true, Some(old.clone()));
+        assert_eq!(mac["taskbar"], json!({ "condition": false, "highLow": false, "hint": false, "hours": 4 }));
+        assert!(mac.get("menuBarHours").is_none());
+        assert_eq!(load_on(false, Some(old.clone()))["taskbar"], old["taskbar"]);
     }
 }

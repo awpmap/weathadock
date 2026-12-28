@@ -3,7 +3,7 @@
   'use strict';
   var U = window.SkyUI, I = window.SkyIcons, esc = U.esc;
   var root = document.getElementById('root');
-  var state = null, label = null, last = '', dock = false, wantDock = false, room = 0, opt = { condition: true, highLow: true, hint: true, hours: 4 };
+  var state = null, label = null, last = '', dock = false, wantDock = false, room = 0, opt = { condition: true, highLow: true, hint: true, hours: 8 };
 
   function shortEvent(ev) {
     /* "Severe Thunderstorm Warning" -> "Severe T-Storm Warning"; keep the official wording otherwise */
@@ -86,7 +86,7 @@
     var tight = root.querySelector('.p-alert.is-tight');
     if (tight) tight.classList.remove('is-tight');
     if (!dock) return;
-    for (var level = 1; level <= 5 && root.scrollWidth > room; level++) root.setAttribute('data-fit', level);
+    for (var level = 0; level <= 5 && root.scrollWidth > room; level++) root.setAttribute('data-fit', level);
     if (root.scrollWidth <= room) return;
     /* What is still too wide is a long alert name (or the note that the weather is
        unavailable). It is cut short, and when too little of an alert's name would be left to

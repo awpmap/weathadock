@@ -92,6 +92,8 @@ const STRIP_HEIGHT: f64 = 22.0;
 const SYMBOL_GAP: f64 = 3.0;
 const LINE_GAP: f64 = 8.0;
 const HOUR_GAP: f64 = 7.0;
+/// What `MOST` and `SHOWN` hold when the reading stands alone, without the words from Settings.
+const BARE: i64 = -1;
 
 fn words(text: &str, font: &NSFont, color: &NSColor) -> Retained<NSAttributedString> {
     let keys = unsafe { [NSFontAttributeName, NSForegroundColorAttributeName] };
@@ -115,6 +117,29 @@ struct Part {
 }
 
 impl Part {
+    /// The conditions, and today's high and low.
+    fn words(lines: &[String], ink: &Retained<NSColor>) -> Part {
+        let font = |size, weight| NSFont::monospacedDigitSystemFontOfSize_weight(size, weight);
+        let (strong, plain) = unsafe { (NSFontWeightSemibold, NSFontWeightMedium) };
+        let lines = match lines {
+            [one] => {
+                let text = words(one, &font(11.0, plain), ink);
+                let low = (STRIP_HEIGHT - text.size().height) / 2.0;
+                vec![(text, low)]
+            }
+            [top, below, ..] => vec![(words(top, &font(10.0, strong), ink), 9.0), (words(below, &font(8.5, plain), &ink.colorWithAlphaComponent(0.75)), 0.5)],
+            [] => Vec::new(),
+        };
+        Part { symbol: None, lines }
+    }
+
+    /// When rain or snow starts or stops.
+    fn hint(symbol: &str, text: &str, ink: &Retained<NSColor>) -> Part {
+        let text = words(text, &NSFont::monospacedDigitSystemFontOfSize_weight(11.0, unsafe { NSFontWeightMedium }), ink);
+        let low = (STRIP_HEIGHT - text.size().height) / 2.0;
+        Part { symbol: painted(symbol, 11.0, std::slice::from_ref(ink)), lines: vec![(text, low)] }
+    }
+
     /// The present reading. Without an alert everything is in `ink`.
     fn lead(item: &Item, ink: &Retained<NSColor>) -> Part {
         let colors = match item.alert {
@@ -156,10 +181,38 @@ impl Part {
     }
 }
 
-/// The reading, a thin line, and the hours that follow, as one picture. `lead` and `cell` are the
-/// room kept for the reading and for each hour, so that nothing moves when the places take turns.
-fn strip(item: &Item, lead: f64, cell: f64, count: usize) -> Retained<NSImage> {
-    let width = (lead + 2.0 * LINE_GAP + cell * count as f64 - HOUR_GAP).ceil();
+fn line(x: f64, ink: &NSColor) {
+    ink.colorWithAlphaComponent(0.35).setFill();
+    NSBezierPath::fillRect(NSRect::new(NSPoint::new(x.floor(), 4.0), NSSize::new(1.0, STRIP_HEIGHT - 8.0)));
+}
+
+/// What stands before the hours: the reading, and with `full` the words chosen in Settings. Each
+/// part comes with its distance from the start and whether a line goes before it.
+fn lead(item: &Item, full: bool, ink: &Retained<NSColor>) -> (Vec<(Part, f64, bool)>, f64) {
+    let reading = Part::lead(item, ink);
+    let mut width = reading.width();
+    let mut parts = vec![(reading, 0.0, false)];
+    if full && !item.lines.is_empty() {
+        let words = Part::words(&item.lines, ink);
+        let x = width + LINE_GAP;
+        width = x + words.width();
+        parts.push((words, x, false));
+    }
+    if let (true, Some((symbol, text))) = (full, &item.hint) {
+        let hint = Part::hint(symbol, text, ink);
+        let x = width + 2.0 * LINE_GAP;
+        width = x + hint.width();
+        parts.push((hint, x, true));
+    }
+    (parts, width)
+}
+
+/// The reading with its words, a thin line, and the hours that follow, as one picture. `before`
+/// and `cell` are the room kept for what stands before the hours and for each hour, so that
+/// nothing moves when the places take turns.
+fn strip(item: &Item, full: bool, before: f64, cell: f64, count: usize) -> Retained<NSImage> {
+    let hours = if count == 0 { 0.0 } else { 2.0 * LINE_GAP + cell * count as f64 - HOUR_GAP };
+    let width = (before + hours).ceil();
     let plain = item.alert.is_none();
     let drawn = item.clone();
     let handler = block2::RcBlock::new(move |_: NSRect| {
@@ -170,11 +223,17 @@ fn strip(item: &Item, lead: f64, cell: f64, count: usize) -> Retained<NSImage> {
             NSAppearance::currentDrawingAppearance().bestMatchFromAppearancesWithNames(&names).is_some_and(|n| *n == *NSAppearanceNameDarkAqua)
         };
         let ink = if dark { NSColor::whiteColor() } else { NSColor::blackColor() };
-        Part::lead(&drawn, &ink).draw(0.0);
-        ink.colorWithAlphaComponent(0.35).setFill();
-        NSBezierPath::fillRect(NSRect::new(NSPoint::new((lead + LINE_GAP).floor(), 4.0), NSSize::new(1.0, STRIP_HEIGHT - 8.0)));
+        for (part, x, after_line) in lead(&drawn, full, &ink).0 {
+            if after_line {
+                line(x - LINE_GAP, &ink);
+            }
+            part.draw(x);
+        }
+        if count > 0 {
+            line(before + LINE_GAP, &ink);
+        }
         for (i, hour) in drawn.hours.iter().take(count).enumerate() {
-            Part::hour(hour, &ink).draw(lead + 2.0 * LINE_GAP + cell * i as f64);
+            Part::hour(hour, &ink).draw(before + 2.0 * LINE_GAP + cell * i as f64);
         }
         Bool::YES
     });
@@ -183,8 +242,12 @@ fn strip(item: &Item, lead: f64, cell: f64, count: usize) -> Retained<NSImage> {
     if !plain {
         image.setCacheMode(NSImageCacheMode::Never); // drawn afresh whenever the bar turns light or dark
     }
-    let hours: Vec<String> = item.hours.iter().take(count).map(|h| format!("{} {}", h.label, h.temp)).collect();
-    image.setAccessibilityDescription(Some(&NSString::from_str(&format!("{}, {}", item.text, hours.join(", ")))));
+    let mut said = vec![item.text.clone()];
+    if full {
+        said.extend(item.lines.iter().cloned().chain(item.hint.iter().map(|h| h.1.clone())));
+    }
+    said.extend(item.hours.iter().take(count).map(|h| format!("{} {}", h.label, h.temp)));
+    image.setAccessibilityDescription(Some(&NSString::from_str(&said.join(", "))));
     image
 }
 
@@ -194,24 +257,27 @@ fn room(mtm: MainThreadMarker) -> f64 {
     NSScreen::screens(mtm).iter().map(|s| s.frame().size.width * if s.safeAreaInsets().top > 0.0 { 0.2 } else { 0.36 }).fold(f64::INFINITY, f64::min)
 }
 
-/// Draws `item` with its hours and returns the width, or nothing if there is no hour to show.
+/// Draws `item` with its words and hours and returns the width, or nothing if it has neither.
 fn draw_strip(button: &NSStatusBarButton, item: &Item, turns: &[Item], mtm: MainThreadMarker) -> Option<f64> {
     let ink = NSColor::blackColor();
     let all = || turns.iter().chain([item]);
-    let lead = all().map(|i| Part::lead(i, &ink).width()).fold(0.0, f64::max).ceil();
+    let widest = |full: bool| all().map(|i| lead(i, full, &ink).1).fold(0.0, f64::max).ceil();
+    let room = room(mtm);
+    let full = MOST.get() > BARE && all().any(|i| !i.lines.is_empty() || i.hint.is_some()) && widest(true) <= room;
+    let before = widest(full);
     let cell = all().flat_map(|i| &i.hours).map(|h| Part::hour(h, &ink).width()).fold(0.0, f64::max).ceil() + HOUR_GAP;
-    let fits = ((room(mtm) - lead - 2.0 * LINE_GAP) / cell).max(0.0) as usize;
-    let count = all().map(|i| i.hours.len()).max().unwrap_or(0).min(fits).min(MOST.get());
-    SHOWN.set(count);
-    if count == 0 {
+    let fits = ((room - before - 2.0 * LINE_GAP) / cell).max(0.0) as usize;
+    let count = all().map(|i| i.hours.len()).max().unwrap_or(0).min(fits).min(MOST.get().max(0) as usize);
+    SHOWN.set(if count == 0 && !full { BARE } else { count as i64 });
+    if count == 0 && !full {
         return None;
     }
-    let image = strip(item, lead, cell, count);
+    let image = strip(item, full, before, cell, count);
     button.setTitle(&NSString::new());
     button.setImage(Some(&image));
     button.setImagePosition(NSCellImagePosition::ImageOnly);
     button.setAppearsDisabled(item.dim);
-    crate::trace(format!("menu bar: {count} hours, lead={lead} cell={cell}"));
+    crate::trace(format!("menu bar: {count} hours, words={full} before={before} cell={cell}"));
     Some(image.size().width + ITEM_GAPS)
 }
 
@@ -219,14 +285,14 @@ thread_local! {
     // Used on the main thread only.
     /// What the item shows: the reading, and those of the places that take turns.
     static READING: RefCell<Option<(Item, Vec<Item>)>> = const { RefCell::new(None) };
-    /// How many hours the app in front leaves room for, and how many are drawn.
-    static MOST: Cell<usize> = const { Cell::new(usize::MAX) };
-    static SHOWN: Cell<usize> = const { Cell::new(0) };
+    /// How many hours the app in front leaves room for, and how many are drawn; or `BARE`.
+    static MOST: Cell<i64> = const { Cell::new(i64::MAX) };
+    static SHOWN: Cell<i64> = const { Cell::new(BARE) };
     /// Fewer hours did not help; wait for something to change.
     static GAVE_UP: Cell<bool> = const { Cell::new(false) };
     /// The app in front, and what was found to fit beside the menus of the apps so far.
     static FRONT: RefCell<String> = const { RefCell::new(String::new()) };
-    static FITS: RefCell<HashMap<String, (usize, Instant)>> = RefCell::new(HashMap::new());
+    static FITS: RefCell<HashMap<String, (i64, Instant)>> = RefCell::new(HashMap::new());
 }
 /// How long to go by what fitted beside an app's menus before trying all the hours again.
 const FITS_FOR: Duration = Duration::from_secs(30 * 60);
@@ -237,7 +303,8 @@ fn front() -> String {
 }
 
 /// macOS takes an item out of the menu bar when the menus of the app in front need its room. The
-/// weather is there to be seen always, so it then gives up hours until it is back.
+/// weather is there to be seen always, so it then gives up hours, and at last the words, until it is
+/// back.
 pub fn watch_room(app: &AppHandle) {
     let Some(tray) = app.tray_by_id("main") else { return };
     FRONT.set(front());
@@ -253,7 +320,7 @@ pub fn watch_room(app: &AppHandle) {
         let app = handle.clone();
         let switched = block2::RcBlock::new(move |_: NonNull<NSNotification>| {
             let front = front();
-            let fits = FITS.with_borrow(|f| f.get(&front).filter(|(_, at)| at.elapsed() < FITS_FOR).map(|(n, _)| *n)).unwrap_or(usize::MAX);
+            let fits = FITS.with_borrow(|f| f.get(&front).filter(|(_, at)| at.elapsed() < FITS_FOR).map(|(n, _)| *n)).unwrap_or(i64::MAX);
             FRONT.set(front);
             GAVE_UP.set(false);
             if MOST.replace(fits) != fits {
@@ -269,8 +336,8 @@ pub fn watch_room(app: &AppHandle) {
     });
 }
 
-/// Once the menu bar has settled, see whether the item is still there; if not, drop two hours and
-/// look again.
+/// Once the menu bar has settled, see whether the item is still there; if not, drop two hours, or
+/// the words when no hour is left, and look again.
 fn check_room(app: &AppHandle) {
     static WAITING: AtomicBool = AtomicBool::new(false);
     if WAITING.swap(true, Ordering::Relaxed) {
@@ -286,17 +353,17 @@ fn check_room(app: &AppHandle) {
                 return;
             }
             let count = SHOWN.get();
-            if count == 0 {
-                // It was not the hours: the screen is asleep or locked, or there is no room at all.
+            if count == BARE {
+                // It was not the width: the screen is asleep or locked, or there is no room at all.
                 // Be ready with all of them for when the menu bar can be seen again.
-                crate::trace("menu bar: not visible even without the hours".into());
+                crate::trace("menu bar: not visible even with the reading alone".into());
                 GAVE_UP.set(true);
-                MOST.set(usize::MAX);
+                MOST.set(i64::MAX);
                 FITS.with_borrow_mut(|f| f.remove(&FRONT.with_borrow(|f| f.clone())));
                 redraw(&handle);
                 return;
             }
-            let fewer = count.saturating_sub(2);
+            let fewer = if count == 0 { BARE } else { (count - 2).max(0) };
             crate::trace(format!("menu bar: no room for {count} hours beside {}", FRONT.with_borrow(|f| f.clone())));
             MOST.set(fewer);
             FITS.with_borrow_mut(|f| f.insert(FRONT.with_borrow(|f| f.clone()), (fewer, Instant::now())));

@@ -69,20 +69,10 @@
         </div>
 
         <h2 class="group-title" data-mac-only>Menu bar</h2>
-        <div class="card set" data-mac-only>
+        <div class="card set" id="menubar-card" data-mac-only>
           <div class="set-row">
             <span class="set-ic" data-gl="pin"></span>
             <div class="set-tx"><div class="set-name">Always in the menu bar</div><div class="set-sub">Click the temperature to open this window. To move it, hold ⌘ Command and drag it; it stays where you leave it.</div></div>
-          </div>
-          <div class="set-row">
-            <span class="set-ic" data-gl="clock"></span>
-            <div class="set-tx"><div class="set-name">Hours ahead</div><div class="set-sub">Upcoming hours beside the temperature, as many as there is room for.</div></div>
-            <div class="seg" role="radiogroup" aria-label="Hours ahead in the menu bar" data-seg="menuBarHours">
-              <button role="radio" data-val="0">Off</button>
-              <button role="radio" data-val="4">4</button>
-              <button role="radio" data-val="6">6</button>
-              <button role="radio" data-val="8">8</button>
-            </div>
           </div>
         </div>
 
@@ -113,12 +103,13 @@
           </div>
           <div class="set-row" data-taskbar-only>
             <span class="set-ic" data-gl="clock"></span>
-            <div class="set-tx"><div class="set-name">Hours ahead</div><div class="set-sub">Upcoming hours, as many as fit beside your taskbar icons.</div></div>
+            <div class="set-tx"><div class="set-name">Hours ahead</div><div class="set-sub" id="tb-hours-sub">Upcoming hours, as many as fit beside your taskbar icons.</div></div>
             <div class="seg" role="radiogroup" aria-label="Hours ahead" data-tb-hours>
               <button role="radio" data-val="0">Off</button>
               <button role="radio" data-val="2">2</button>
               <button role="radio" data-val="4">4</button>
               <button role="radio" data-val="6">6</button>
+              <button role="radio" data-val="8">8</button>
             </div>
           </div>
         </div>

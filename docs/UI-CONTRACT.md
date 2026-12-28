@@ -324,8 +324,8 @@ sky.showContextMenu(): void         // widget + pill: call on right-click (conte
 `Settings.placement = 'taskbar'` replaces the desktop widget with the pill window docked in the free
 space left of the Start button. `sky.getDock()` / `sky.onDock(cb)` give `{ room, light }`: the logical
 pixels available (0 when the taskbar has no free stretch, in which case the pill keeps its place by
-the tray) and whether the taskbar is light. `Settings.taskbar = { condition, highLow, hint: boolean, hours: 0|2|4|6 }`
-chooses what the strip shows; patch it as a whole object. The pill drops hours, then the hint, then the words to fit.
+the tray) and whether the taskbar is light. `Settings.taskbar = { condition, highLow, hint: boolean, hours: 0|2|4|6|8 }`
+chooses what the strip shows, and on a Mac the menu bar; patch it as a whole object. The pill drops hours, then the hint, then the words to fit.
 
 ## Revision 6: mouse battery (removed)
 
@@ -423,7 +423,7 @@ What main guarantees, and what the pages must keep to:
   while places take turns (its ZIP code when two of them share a town's name), otherwise null.
   `pill.html` uses this instead of `getState` / `onState`. Clicking the strip selects the place shown.
 - On a Mac (`data-platform="darwin"`) only `detail.html` and `setup.html` exist. The menu bar item
-  is native (`src-tauri/src/macos.rs`). `Settings.menuBarHours` (0, 4, 6 or 8) is how many upcoming
-  hours it shows, as far as about a third of the screen's
-  width and the menus of the app in front allow. The system draws the window buttons at the top left, so
+  is native (`src-tauri/src/macos.rs`). It shows what `Settings.taskbar` chooses, as far as
+  about a third of the screen's width and the menus of the app in front allow: hours go first, then
+  the words. On a Mac the words start switched off. The system draws the window buttons at the top left, so
   `.winctl` is hidden. `data-mac-only` and `data-win-only` mark what belongs to one system.

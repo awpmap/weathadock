@@ -47,3 +47,14 @@ jobs:
           name: WeathaDock-mac-${{ matrix.n }}
           path: mac/
           if-no-files-found: error
+      - name: Can any app notify here
+        if: always()
+        run: |
+          mkdir -p /Applications/Probe.app/Contents/MacOS
+          swiftc -o /Applications/Probe.app/Contents/MacOS/Probe tools/mac/notice.swift
+          /usr/libexec/PlistBuddy -c 'Add :CFBundleIdentifier string app.weathadock.probe' -c 'Add :CFBundleExecutable string Probe' -c 'Add :CFBundleName string Probe' -c 'Add :CFBundlePackageType string APPL' /Applications/Probe.app/Contents/Info.plist
+          codesign -s - --force /Applications/Probe.app
+          open -o /tmp/probe.txt /Applications/Probe.app; sleep 5; screencapture -x /tmp/p.png; sips -s format jpeg /tmp/p.png --out /tmp/p.jpg >/dev/null
+          echo "SHOT-probe-BEGIN"; base64 -i /tmp/p.jpg | fold -w 4000; echo "SHOT-probe-END"; sleep 7; cat /tmp/probe.txt
+          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -dump | grep -i 'path:.*weathadock' || true
+          log show --last 6m --style compact --predicate 'process == "usernoted" OR process == "NotificationCenter" OR process == "usernotificationsd"' 2>/dev/null | grep -i 'weathadock' | cut -c1-300 | head -40

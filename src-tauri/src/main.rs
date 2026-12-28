@@ -1708,7 +1708,8 @@ fn main() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| open_detail(app, "overview")));
     #[cfg(not(target_os = "macos"))]
     let builder = builder.plugin(tauri_plugin_notification::init());
-    builder
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    let mut app = builder
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
         .on_menu_event(|app, event| on_menu(app, event.id().as_ref()))
         .invoke_handler(tauri::generate_handler![
@@ -1721,8 +1722,6 @@ fn main() {
             let handle = app.handle().clone();
             #[cfg(target_os = "macos")]
             {
-                // In the menu bar only: no Dock icon and no menus of its own up there.
-                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
                 macos::start_notifications(&handle);
                 app.set_menu(macos::shortcuts(&handle)?)?;
             }
@@ -1786,18 +1785,21 @@ fn main() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("error while starting WeathaDock")
-        .run(|app, event| {
-            // Opened again (from Applications or Spotlight) while it is already running.
-            #[cfg(target_os = "macos")]
-            if let tauri::RunEvent::Reopen { .. } = event {
-                open_detail(app, "overview");
+        .expect("error while starting WeathaDock");
+    // In the menu bar only. Set before the app starts running, or it shows up in the Dock first.
+    #[cfg(target_os = "macos")]
+    app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    app.run(|app, event| {
+        // Opened again (from Applications or Spotlight) while it is already running.
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Reopen { .. } = event {
+            open_detail(app, "overview");
+        }
+        // A tray app keeps running when its windows close.
+        if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
+            if code.is_none() && !shared(app).quitting.load(Ordering::Relaxed) {
+                api.prevent_exit();
             }
-            // A tray app keeps running when its windows close.
-            if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
-                if code.is_none() && !shared(app).quitting.load(Ordering::Relaxed) {
-                    api.prevent_exit();
-                }
-            }
-        });
+        }
+    });
 }

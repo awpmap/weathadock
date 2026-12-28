@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 use objc2::rc::Retained;
 use objc2::runtime::{Bool, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{define_class, msg_send, AllocAnyThread, MainThreadMarker, MainThreadOnly};
-use objc2_app_kit::{NSCellImagePosition, NSColor, NSImage, NSImageSymbolConfiguration, NSRunningApplication, NSStatusBarButton, NSVariableStatusItemLength};
+use objc2_app_kit::{NSAttributedStringNSStringDrawing, NSCellImagePosition, NSColor, NSImage, NSImageSymbolConfiguration, NSRunningApplication, NSStatusBarButton, NSVariableStatusItemLength};
 use objc2_foundation::{NSBundle, NSError, NSString, NSUserDefaults};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNMutableNotificationContent, UNNotification, UNNotificationPresentationOptions, UNNotificationRequest,
@@ -22,6 +22,8 @@ use weathadock_core::bar::Item;
 const BUNDLE_ID: &str = "app.weathadock.desktop";
 /// The name macOS remembers the item's place in the menu bar under.
 const ITEM: &str = "WeathaDock";
+/// Room between the symbol and the text, and a little to spare.
+const ITEM_GAPS: f64 = 8.0;
 
 // ---------------------------------------------------------------- menu bar
 
@@ -50,7 +52,8 @@ pub fn place_item(tray: &TrayIcon) {
     });
 }
 
-fn draw(button: &NSStatusBarButton, item: &Item) {
+/// Draws `item` and returns the width it needs.
+fn draw(button: &NSStatusBarButton, item: &Item) -> f64 {
     let name = NSString::from_str(item.symbol);
     let mut image = NSImage::imageWithSystemSymbolName_accessibilityDescription(&name, None);
     if let Some(severe) = item.alert {
@@ -64,8 +67,11 @@ fn draw(button: &NSStatusBarButton, item: &Item) {
     }
     button.setImage(image.as_deref());
     button.setImagePosition(NSCellImagePosition::ImageLeading);
-    button.setTitle(&NSString::from_str(&item.text));
+    // Spaces that do not break: a title that is a hair too wide would wrap and lose its last word.
+    button.setTitle(&NSString::from_str(&item.text.replace(' ', "\u{a0}")));
     button.setAppearsDisabled(item.dim);
+    // Added up here because the button's own answer depends on the width it has at the moment.
+    image.map_or(0.0, |i| i.size().width) + button.attributedTitle().size().width + ITEM_GAPS
 }
 
 /// Show `item`. While several places take turns, `turns` holds what each of them shows: the item
@@ -81,11 +87,10 @@ pub fn show_item(tray: &TrayIcon, number: u64, item: Item, turns: Vec<Item>, too
         let Some(button) = status.button(mtm) else { return };
         let mut widest: f64 = 0.0;
         for turn in &turns {
-            draw(&button, turn);
-            widest = widest.max(button.fittingSize().width);
+            widest = widest.max(draw(&button, turn));
         }
-        draw(&button, &item);
-        crate::trace(format!("menu bar: {:?} {:?} widest={widest} fits={}", item.symbol, item.text, button.fittingSize().width));
+        let needs = draw(&button, &item);
+        crate::trace(format!("menu bar: {:?} {:?} needs={needs:.0} widest={widest:.0}", item.symbol, item.text));
         status.setLength(if widest > 0.0 { widest.ceil() } else { NSVariableStatusItemLength });
     });
     // Setting this also makes the library fit the area that takes the clicks to the new width.

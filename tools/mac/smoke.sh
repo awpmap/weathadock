@@ -69,6 +69,16 @@ start; sleep 15; shot single bar
 /tmp/menubar || fail "The weather is not beside the play button."
 pgrep -x weathadock >/dev/null || fail "The app stopped."
 stop
+
+# An alert, from a kept forecast: it shows until the first refresh replaces it.
+python3 - "$dir/forecast-cache.json" <<'PY'
+import json, sys
+cache = json.load(open(sys.argv[1]))
+cache["60601"]["alerts"] = [{"id": "test", "event": "Winter Storm Warning", "severity": "Severe", "amount": "Snow 4–8 in", "replaces": [], "headline": "", "description": "", "instruction": "", "onset": None, "ends": None, "expires": None}]
+json.dump(cache, open(sys.argv[1], "w"))
+PY
+start; for i in 1 2 3; do sleep 0.7; shot "alert$i" bar; done
+stop
 [ -s "$dir/crash.log" ] && fail "The app reported a crash."
 grep -v '^now:' $log | cut -c1-200 | tail -60
 exit 0

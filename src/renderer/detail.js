@@ -81,6 +81,7 @@
     }
     if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
     if (e.key === 'r' || e.key === 'R') { e.preventDefault(); doRefresh(); }
+    else if (MAC && e.key === ',') { e.preventDefault(); go('settings'); }
     else if (e.key >= '1' && e.key <= String(SECTIONS.length)) { e.preventDefault(); go(SECTIONS[Number(e.key) - 1]); }
   });
 
@@ -791,6 +792,14 @@
     sky.getSettings().then(function (s) { settings = s; applySettings(); });
     if (sky.onLocations) sky.onLocations(function (v) { if (v) { places = v; renderPlaces(); renderHead(); } });
     if (sky.getLocations) sky.getLocations().then(function (v) { if (v) { places = v; renderPlaces(); renderHead(); } }).catch(function () {});
+    if (MAC) {
+      var blocked = function (b) { $('notices-off').hidden = !b; };
+      sky.onNoticesBlocked(blocked);
+      var ask = function () { if (settings && settings.alertNotifications) sky.getNoticesBlocked().then(blocked).catch(function () {}); else blocked(false); };
+      ask(); sky.onSettings(ask);
+      window.addEventListener('focus', ask);
+      $('notices-open').addEventListener('click', function () { sky.openNoticeSettings(); });
+    }
     if (sky.onUpdateState) sky.onUpdateState(function (u) { update = u; renderUpdate(); });
     if (sky.getUpdateState) sky.getUpdateState().then(function (u) { update = u; renderUpdate(); }).catch(function () { renderUpdate(); });
     else renderUpdate();

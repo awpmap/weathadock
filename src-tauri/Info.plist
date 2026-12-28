@@ -5,5 +5,8 @@
   <!-- Lives in the menu bar: no Dock icon. -->
   <key>LSUIElement</key>
   <true/>
+  <!-- Out of sight, but alerts must not wait for macOS to wake the app from App Nap. -->
+  <key>NSAppSleepDisabled</key>
+  <true/>
 </dict>
 </plist>

@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::OnceLock;
 
 use objc2::rc::Retained;
@@ -14,7 +15,8 @@ use objc2_user_notifications::{
     UNNotificationResponse, UNNotificationSound, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
 };
 use tauri::tray::TrayIcon;
-use tauri::AppHandle;
+use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
+use tauri::{AppHandle, Emitter, Wry};
 use weathadock_core::bar::Item;
 
 const BUNDLE_ID: &str = "app.weathadock.desktop";
@@ -68,9 +70,13 @@ fn draw(button: &NSStatusBarButton, item: &Item) {
 
 /// Show `item`. While several places take turns, `turns` holds what each of them shows: the item
 /// keeps the width of the widest, so its neighbors stay where they are at every change.
-pub fn show_item(tray: &TrayIcon, item: Item, turns: Vec<Item>) {
-    let title = item.text.clone();
+pub fn show_item(tray: &TrayIcon, number: u64, item: Item, turns: Vec<Item>, tooltip: String) {
+    static DRAWN: AtomicU64 = AtomicU64::new(0);
     let _ = tray.with_inner_tray_icon(move |tray| {
+        // Readings are worked out on several threads: an older one that arrives late is dropped.
+        if DRAWN.fetch_max(number, Ordering::Relaxed) > number {
+            return;
+        }
         let (Some(status), Some(mtm)) = (tray.ns_status_item(), MainThreadMarker::new()) else { return };
         let Some(button) = status.button(mtm) else { return };
         let mut widest: f64 = 0.0;
@@ -82,8 +88,18 @@ pub fn show_item(tray: &TrayIcon, item: Item, turns: Vec<Item>) {
         crate::trace(format!("menu bar: {:?} {:?} widest={widest} fits={}", item.symbol, item.text, button.fittingSize().width));
         status.setLength(if widest > 0.0 { widest.ceil() } else { NSVariableStatusItemLength });
     });
-    // Through the library too, which then fits the area that takes the clicks to the new width.
-    let _ = tray.set_title(Some(title));
+    // Setting this also makes the library fit the area that takes the clicks to the new width.
+    let _ = tray.set_tooltip(Some(tooltip));
+}
+
+/// Keyboard shortcuts for the app's windows; macOS takes them from a menu even though an app
+/// that lives in the menu bar never shows one. Command-Q closes the window like Command-W: the
+/// weather stays in the menu bar until it is told to quit from its own menu or from Settings.
+pub fn shortcuts(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
+    let close = |id: &str, keys: &str| MenuItemBuilder::with_id(id, "Close Window").accelerator(keys).build(app);
+    let window = SubmenuBuilder::new(app, "WeathaDock").item(&close("close", "Cmd+W")?).item(&close("close-q", "Cmd+Q")?).minimize().build()?;
+    let edit = SubmenuBuilder::new(app, "Edit").undo().redo().separator().cut().copy().paste().select_all().build()?;
+    MenuBuilder::new(app).item(&window).item(&edit).build()
 }
 
 // ---------------------------------------------------------------- notifications
@@ -133,12 +149,24 @@ pub fn start_notifications(app: &AppHandle) {
     std::mem::forget(delegate);
 }
 
-/// Ask for permission to notify. macOS asks the person once and remembers the answer.
+static BLOCKED: AtomicBool = AtomicBool::new(false);
+
+/// The person has told macOS not to show notifications from this app.
+pub fn notifications_blocked() -> bool {
+    BLOCKED.load(Ordering::Relaxed)
+}
+
+/// Ask for permission to notify. macOS asks the person once and remembers the answer, so later
+/// calls only find out what it is.
 pub fn ask_to_notify() {
     let Some(center) = center() else { return };
     let done = block2::RcBlock::new(|granted: Bool, error: *mut NSError| {
         let why = unsafe { error.as_ref() }.map(|e| e.localizedDescription().to_string()).unwrap_or_default();
         crate::trace(format!("notifications allowed: {} {why}", granted.as_bool()));
+        BLOCKED.store(!granted.as_bool(), Ordering::Relaxed);
+        if let Some(app) = APP.get() {
+            let _ = app.emit("sky:noticesBlocked", !granted.as_bool());
+        }
     });
     center.requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound, &done);
 }
@@ -220,8 +248,25 @@ pub fn replace_app(home: &Path, fresh: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Start the app at `home` once this process has ended.
+const AFTER: &str = "--after";
+
+/// Start the app at `home`, which waits until this process has ended. macOS starts it, not a
+/// child of this process: those are stopped together with an app that was opened at login.
 pub fn relaunch(home: &Path) -> std::io::Result<()> {
-    let script = format!("while kill -0 {} 2>/dev/null; do sleep 0.2; done; exec /usr/bin/open \"$0\"", std::process::id());
-    Command::new("/bin/sh").arg("-c").arg(script).arg(home).spawn().map(|_| ())
+    let started = Command::new("/usr/bin/open").arg("-n").arg(home).args(["--args", AFTER, &std::process::id().to_string()]).status()?;
+    if started.success() { Ok(()) } else { Err(std::io::Error::other("open failed")) }
+}
+
+/// Started by `relaunch`: let the copy before this one finish first, or this one would take
+/// itself for a second copy and stop.
+pub fn wait_for_the_one_before() {
+    let mut args = std::env::args().skip_while(|a| a != AFTER).skip(1);
+    let Some(before) = args.next().filter(|pid| pid.parse::<u32>().is_ok()) else { return };
+    for _ in 0..100 {
+        let alive = Command::new("/bin/kill").args(["-0", &before]).stderr(std::process::Stdio::null()).status();
+        if !alive.is_ok_and(|s| s.success()) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
 }

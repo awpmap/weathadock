@@ -310,6 +310,8 @@ fn present_bar(app: &AppHandle) {
     };
     let state = loc.as_ref().map_or_else(|| compose(app), |l| compose_turn(app, l));
     let next = json!({ "label": label, "state": state });
+    #[cfg(target_os = "macos")]
+    let number;
     {
         let st = shared(app);
         let mut shown = st.bar.lock().unwrap();
@@ -319,12 +321,16 @@ fn present_bar(app: &AppHandle) {
             return;
         }
         shown.1 = next.clone();
+        #[cfg(target_os = "macos")]
+        {
+            static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+            number = COUNT.fetch_add(1, Ordering::Relaxed);
+        }
     }
     #[cfg(target_os = "macos")]
     if let Some(tray) = app.tray_by_id("main") {
         let turns = places.iter().map(|l| bar::item(&compose_turn(app, l), Some(&bar::label(l, &places)))).collect();
-        macos::show_item(&tray, bar::item(&next["state"], label.as_deref()), turns);
-        let _ = tray.set_tooltip(Some(tray_tooltip(app)));
+        macos::show_item(&tray, number, bar::item(&next["state"], label.as_deref()), turns, tray_tooltip(app));
     }
     let _ = app.emit("sky:bar", next);
 }
@@ -724,6 +730,11 @@ fn on_menu(app: &AppHandle, id: &str) {
         }
         "update" => app.state::<Updater>().install(app),
         "quit" => quit(app),
+        "close" | "close-q" => {
+            if let Some(w) = app.webview_windows().values().find(|w| w.is_focused().unwrap_or(false)) {
+                let _ = w.close();
+            }
+        }
         other => {
             if let Some(zip) = other.strip_prefix("loc:") {
                 set_active(app, zip);
@@ -1630,6 +1641,25 @@ fn get_bar(app: AppHandle) -> Value {
     shared(&app).bar.lock().unwrap().1.clone()
 }
 
+/// Whether the system keeps this app's notifications from showing (only known on a Mac).
+#[tauri::command]
+fn get_notices_blocked() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        macos::ask_to_notify(); // it may have been changed since; the answer follows as an event
+        macos::notifications_blocked()
+    }
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
+/// Open the system's own notification settings.
+#[tauri::command]
+fn open_notice_settings() {
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("/usr/bin/open").arg("x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=app.weathadock.desktop").spawn();
+}
+
 fn dock_info(app: &AppHandle) -> Value {
     let (room, light) = *shared(app).dock.lock().unwrap();
     json!({ "room": room, "light": light })
@@ -1669,8 +1699,11 @@ fn quit_cmd(app: AppHandle) {
 
 fn main() {
     #[cfg(target_os = "macos")]
-    if macos::settle_into_applications() {
-        return;
+    {
+        macos::wait_for_the_one_before();
+        if macos::settle_into_applications() {
+            return;
+        }
     }
     let builder = tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| open_detail(app, "overview")));
     #[cfg(not(target_os = "macos"))]
@@ -1681,7 +1714,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_state, get_settings, set_settings, get_locations, lookup_zip, add_location, remove_location,
             set_active_location, complete_setup, refresh_now, open_detail_cmd, take_pending_section, window_control,
-            window_drag, move_by, drag_end, set_content_size, set_tray_icon, show_context_menu, get_bar, get_dock, get_update_state,
+            window_drag, move_by, drag_end, set_content_size, set_tray_icon, show_context_menu, get_bar, get_notices_blocked, open_notice_settings, get_dock, get_update_state,
             check_for_updates, install_update, quit_cmd
         ])
         .setup(|app| {
@@ -1691,6 +1724,7 @@ fn main() {
                 // In the menu bar only: no Dock icon and no menus of its own up there.
                 app.set_activation_policy(tauri::ActivationPolicy::Accessory);
                 macos::start_notifications(&handle);
+                app.set_menu(macos::shortcuts(&handle)?)?;
             }
             let dir = app.path().app_config_dir()?;
             let _ = std::fs::create_dir_all(&dir);

@@ -18,6 +18,9 @@ fail() { echo "::error::$1"; shot failure; cat "$log" 2>/dev/null; cat "$dir/cra
 stop() { pkill -x weathadock; sleep 2; }
 start() { open --env WEATHADOCK_LOG=$log /Applications/WeathaDock.app; }
 settings() { mkdir -p "$dir"; echo "$1" > "$dir/settings.json"; }
+memory() { # the app, and the web processes that belong to it (this runner has no others)
+  echo "MEMORY $1: $(ps -axo pid=,comm= | grep -E 'MacOS/weathadock|WebKit\.(WebContent|GPU|Networking)' | while read -r pid comm; do echo "$(basename "$comm") $(footprint "$pid" 2>/dev/null | awk '/phys_footprint:/ {print $2 $3; exit}')"; done | tr '\n' ' ')"
+}
 one='{"zip":"60601","city":"Chicago","state":"IL","lat":41.8858,"lon":-87.6181}'
 two='{"zip":"80202","city":"Denver","state":"CO","lat":39.7516,"lon":-104.9977}'
 
@@ -47,9 +50,17 @@ echo "MENU BAR $first"; echo "MENU BAR $second"
 grep -q '"Chicago' $log && grep -q '"Denver' $log || fail "The two places did not take turns."
 shot notification
 ls ~/Library/LaunchAgents; plutil -p ~/Library/LaunchAgents/WeathaDock.plist
-ps -axo rss,comm | grep -i '[w]eathadock' | awk '{printf "MEMORY menu bar only: %.0f MB %s\n", $1/1024, $2}'
+memory "menu bar only"
 t0=$(ps -o time= -p "$(pgrep -x weathadock)"); sleep 20; echo "PROCESSOR time over 20 s: $t0 -> $(ps -o time= -p "$(pgrep -x weathadock)")"
 start; sleep 8; shot window
+memory "window open"
+# Command-Q closes the window and leaves the weather where it is.
+if osascript -e 'tell application "System Events" to keystroke "," using command down' -e 'delay 2'; then
+  shot settings
+  osascript -e 'tell application "System Events" to keystroke "q" using command down'; sleep 6
+  pgrep -x weathadock >/dev/null || fail "Command-Q ended the app."
+  shot closed; memory "window closed again"
+fi
 stop
 
 # One place.

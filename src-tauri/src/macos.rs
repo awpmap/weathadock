@@ -10,7 +10,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{Bool, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{define_class, msg_send, AllocAnyThread, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{NSAttributedStringNSStringDrawing, NSCellImagePosition, NSColor, NSImage, NSImageSymbolConfiguration, NSRunningApplication, NSStatusBarButton, NSVariableStatusItemLength};
-use objc2_foundation::{NSBundle, NSError, NSString, NSUserDefaults};
+use objc2_foundation::{NSArray, NSBundle, NSError, NSString, NSUserDefaults};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent, UNNotification, UNNotificationPresentationOptions, UNNotificationRequest,
     UNNotificationResponse, UNNotificationSettings, UNNotificationSound, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
@@ -60,7 +60,8 @@ fn draw(button: &NSStatusBarButton, item: &Item) -> f64 {
     if let Some(severe) = item.alert {
         // An alert keeps its color; everything else takes the color of the menu bar.
         let color = if severe { NSColor::systemRedColor() } else { NSColor::systemOrangeColor() };
-        let config = NSImageSymbolConfiguration::configurationWithHierarchicalColor(&color);
+        // White mark on a solid triangle: it has to stand out on any wallpaper.
+        let config = NSImageSymbolConfiguration::configurationWithPaletteColors(&NSArray::from_retained_slice(&[NSColor::whiteColor(), color]));
         image = image.and_then(|i| i.imageWithSymbolConfiguration(&config));
     }
     if let Some(image) = &image {

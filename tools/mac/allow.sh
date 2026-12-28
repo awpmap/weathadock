@@ -6,8 +6,9 @@ set -eu
 [ "${CIRCLECI:-}" = true ] || { echo "This is for CircleCI only."; exit 1; }
 csrutil status
 
-# macOS asks on behalf of the program that started the job, so allow each one above this script.
-clients=$(pid=$$; while [ "$pid" -gt 1 ]; do ps -o comm= -p "$pid"; pid=$(ps -o ppid= -p "$pid" | tr -d ' '); done | grep '^/' | sort -u)
+# macOS asks on behalf of the program that started the job, so allow each one above this script,
+# under its real path (/tmp is a link).
+clients=$(pid=$$; while [ "$pid" -gt 1 ]; do ps -o comm= -p "$pid"; pid=$(ps -o ppid= -p "$pid" | tr -d ' '); done | grep '^/' | xargs -n 1 realpath | sort -u)
 now=$(date +%s)
 sql=""
 allow() { # service, client, what it may control
@@ -33,8 +34,7 @@ osascript -e 'with timeout of 10 seconds' -e 'tell application "Finder" to get n
 osascript -e 'with timeout of 10 seconds' -e 'tell application "System Events" to key code 53' -e 'end timeout' || failed=1
 if [ $failed = 1 ]; then
   for db in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do
-    sudo sqlite3 "$db" "select service,client,client_type,auth_value,indirect_object_identifier from access" || true
+    sudo sqlite3 "$db" "select service,client,client_type,auth_value,indirect_object_identifier from access where client like '%agent'" || true
   done
-  log show --last 1m --style compact --predicate 'process == "tccd"' 2>/dev/null | grep -iE 'responsible|denied|AUTHREQ_ATTR' | cut -c1-400 | tail -15 || true
   exit 1
 fi

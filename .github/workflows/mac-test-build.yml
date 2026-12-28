@@ -1,0 +1,47 @@
+# When CircleCI has built and tested the Mac app for a pull request, its disk image becomes the
+# "Mac test build", a pre-release the owner can download straight away. GitHub's own Macs are not
+# used: they can take longer to become free than the whole build takes. Installed copies never see
+# it, because they update only to the latest full release.
+name: Mac test build
+on: status
+permissions:
+  contents: read
+concurrency:
+  group: mac-test-build
+jobs:
+  test-build-mac:
+    if: "${{ github.event.context == 'ci/circleci: mac' && github.event.state == 'success' }}"
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      SHA: ${{ github.event.sha }}
+    steps:
+      # The default branch: nothing from the pull request runs here.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Offer it as the Mac test build
+        shell: bash
+        env:
+          CIRCLECI_TOKEN: ${{ secrets.CIRCLECI_TOKEN }}
+        run: |
+          pr=$(gh api "repos/$REPO/commits/$SHA/pulls" --jq "[.[] | select(.state == \"open\" and .head.sha == \"$SHA\" and .head.repo.full_name == \"$REPO\")][0].number // empty")
+          [ -n "$pr" ] || { echo "Not the newest commit of an open pull request: nothing to offer."; exit 0; }
+          tree=$(gh api "repos/$REPO/git/commits/$SHA" --jq .tree.sha)
+          version=$(gh api "repos/$REPO/contents/src-tauri/tauri.conf.json?ref=$SHA" -H "Accept: application/vnd.github.raw+json" | jq -r .version)
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Unexpected version."; exit 1; }
+          bash tools/mac/from-circleci.sh "$tree" "$version" mac
+          notes="Mac test build of pull request #$pr (commit ${SHA:0:7}), for trying before a release."
+          cp mac/*.dmg WeathaDock.dmg
+          if gh release view test-build-mac --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload test-build-mac WeathaDock.dmg --clobber --repo "$REPO"
+            gh release edit test-build-mac --repo "$REPO" --prerelease --latest=false --notes "$notes"
+          else
+            gh release create test-build-mac WeathaDock.dmg --repo "$REPO" --target "$SHA" --prerelease --latest=false \
+              --title "Mac test build" --notes "$notes"
+          fi
+          echo "Mac test build: https://github.com/$REPO/releases/download/test-build-mac/WeathaDock.dmg"

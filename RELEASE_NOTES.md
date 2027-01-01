@@ -1,3 +1,19 @@
+## WeathaDock 1.1.34
+
+**The alert that matters now comes first.** A warning in effect always leads. A Tornado Watch no longer hides a Severe Thunderstorm Warning. The taskbar and the menu bar also say until when: "Tornado Warning, until 4:45 PM".
+
+**One message, the most pressing one.** When rain or snow is about to start, the taskbar and the menu bar say so even while a lesser alert is active. The alert keeps its badge beside it.
+
+**Rain times you can rely on.** Times keep their minutes ("Rain at 6:45 PM", not "6 PM"). "Dry" is only said when every hour's chance is under 20%. When the sources disagree it says "Rain possible", and a fair chance reads "Chance of rain".
+
+**More in the same space.** From 6 in the evening you see tonight's low and tomorrow's high. "Feels like" joins in when it is 10 degrees or more off. When room is short, every second hour is shown, so the hours reach further. On the taskbar, a click on the high and low opens the days ahead.
+
+**It says when something is missing.** If alerts couldn't be checked, the taskbar, the menu bar and the app say so. The 7-day page names the source it really used.
+
+**Snow as snow.** The hourly page shows inches of new snow instead of the water in it.
+
+**On a Mac.** The sky's symbol stays beside an alert, the small text is larger and darker, and the timing of rain and snow is now on. You can turn it off in Settings, under Menu bar.
+
 ## WeathaDock 1.1.33
 
 **Fresher current conditions.** When the closest weather station's reading is more than an hour old, WeathaDock now uses the next station nearby that has a newer one.

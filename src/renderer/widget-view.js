@@ -183,9 +183,9 @@
     var hs = (s.hourly || []).slice(0, c.hours);
     if (!hs.length) return '';
     var tz = tzOf(s);
-    var anyPop = hs.some(function (h) { return h.precipProb != null && h.precipProb >= 15; });
+    var anyPop = hs.some(function (h) { return h.precipProb != null && h.precipProb >= 20; });
     return '<div class="wv-sec wv-hours' + (anyPop ? '' : ' no-pop') + '" data-open="hourly" style="--cols:' + Math.min(perRow, hs.length) + '">' + hs.map(function (h, i) {
-      var p = h.precipProb != null && h.precipProb >= 15 ? h.precipProb + '%' : '';
+      var p = h.precipProb != null && h.precipProb >= 20 ? h.precipProb + '%' : '';
       return '<div class="wv-h"><span class="wv-h-t">' + (i === 0 ? 'Now' : esc(U.hour(h.time, tz))) + '</span>' + I.wx(h.icon, h.isDay) +
         '<span class="wv-h-v">' + U.deg(h.temp) + '</span><span class="wv-h-p">' + p + '</span></div>';
     }).join('') + '</div>';
@@ -209,7 +209,7 @@
         if (i === 0 && cur != null) bar += '<b style="left:' + (((cur - lo) / span) * 100).toFixed(1) + '%"></b>';
       }
       var p = d.precipProb != null && d.precipProb >= 20 ? d.precipProb + '%' : '';
-      return '<div class="wv-d"><span class="wv-d-n">' + esc(d.name) + '</span>' + I.wx(d.icon, true) + '<span class="wv-d-p">' + p + '</span>' +
+      return '<div class="wv-d"><span class="wv-d-n">' + esc(d.name) + '</span>' + I.wx(d.icon, d.dayPart !== false) + '<span class="wv-d-p">' + p + '</span>' +
         '<span class="wv-d-lo">' + U.deg(d.low) + '</span><span class="range">' + bar + '</span><span class="wv-d-hi">' + U.deg(d.high) + '</span></div>';
     }).join('') + '</div>';
   }

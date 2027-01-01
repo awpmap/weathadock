@@ -309,10 +309,15 @@ fn present_bar(app: &AppHandle) {
         None => (active_location(app), None),
     };
     let state = loc.as_ref().map_or_else(|| compose(app), |l| compose_turn(app, l));
+    let settings = settings_snapshot(app);
+    let mut show = settings["taskbar"].clone();
+    if !MAC && settings["placement"] != "taskbar" {
+        // The pill by the tray icons has no settings of its own.
+        show = json!({ "condition": true, "highLow": true, "hint": true });
+    }
+    let strip = bar::strip(&state, &show, now_ms()).to_json();
     #[allow(unused_mut)]
-    let mut next = json!({ "label": label, "state": state });
-    #[cfg(target_os = "macos")]
-    let show = settings_snapshot(app)["taskbar"].clone();
+    let mut next = json!({ "label": label, "state": state, "strip": strip });
     #[cfg(target_os = "macos")]
     {
         next["show"] = show.clone(); // a change of the setting alone has to be drawn as well
@@ -336,8 +341,8 @@ fn present_bar(app: &AppHandle) {
     }
     #[cfg(target_os = "macos")]
     if let Some(tray) = app.tray_by_id("main") {
-        let turns = places.iter().map(|l| bar::item(&compose_turn(app, l), Some(&bar::label(l, &places)), &show)).collect();
-        macos::show_item(&tray, number, bar::item(&next["state"], label.as_deref(), &show), turns, tray_tooltip(app));
+        let turns = places.iter().map(|l| bar::item(&compose_turn(app, l), Some(&bar::label(l, &places)), &show, now_ms())).collect();
+        macos::show_item(&tray, number, bar::item(&next["state"], label.as_deref(), &show, now_ms()), turns, tray_tooltip(app));
     }
     let _ = app.emit("sky:bar", next);
 }
@@ -615,6 +620,8 @@ fn tray_tooltip(app: &AppHandle) -> String {
         // And how much it expects to fall ("Winter Storm Warning · Snow 4–8 in").
         let amount = alerts[0]["amount"].as_str().filter(|t| !t.is_empty()).map(|t| format!(" · {t}")).unwrap_or_default();
         parts.push(format!("⚠ {}{topic}{amount}{more}", alerts[0]["event"].as_str().unwrap_or("Alert")));
+    } else if s["sources"]["alerts"] == false {
+        parts.push("Weather alerts could not be checked".into());
     }
     if s["today"].is_object() {
         parts.push(format!("H {}° · L {}°", deg(&s["today"]["high"]), deg(&s["today"]["low"])));
@@ -951,7 +958,7 @@ fn pill_geometry(app: &AppHandle, width: i32) -> (i32, i32, i32) {
                 if let Some((left, right)) = win32::taskbar_free_left() {
                     let room = ((right - left - 2 * margin) as f64 / scale) as i32;
                     if room >= 150 {
-                        dock.0 = room.min(900) as u32;
+                        dock.0 = room.min(1060) as u32;
                         spot = Some((left + margin, bar.top, height));
                     }
                 }

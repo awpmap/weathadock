@@ -27,7 +27,7 @@ pub fn widget_defaults() -> Value {
 
 pub fn defaults() -> Value {
     json!({
-        "version": 3,
+        "version": 4,
         "locations": [], "activeZip": null,
         "rotate": [],               // zips of the places that take turns on the taskbar or in the menu bar
         "glass": "none",            // widget style: none (fully transparent) | clear (tinted) | frosted
@@ -74,13 +74,14 @@ pub fn sanitize_widget(input: &Value, base: &Value) -> Value {
 }
 
 /// What the docked taskbar strip shows, or the Mac's menu bar. The choices are the same on both. A
-/// menu bar is shared with the menus of the app in front, so there the words start switched off.
+/// menu bar is shared with the menus of the app in front, so there the conditions and the high and
+/// low start switched off.
 pub fn taskbar_defaults() -> Value {
     strip_defaults(cfg!(target_os = "macos"))
 }
 
 fn strip_defaults(mac: bool) -> Value {
-    json!({ "condition": !mac, "highLow": !mac, "hint": !mac, "hours": 8 })
+    json!({ "condition": !mac, "highLow": !mac, "hint": true, "hours": 8 })
 }
 
 /// Merge a (possibly partial or hand-edited) taskbar strip config over `current`.
@@ -153,6 +154,7 @@ fn load_on(mac: bool, stored: Option<Value>) -> Value {
     let Some(Value::Object(stored)) = stored else { return data };
     let had_single_location = stored.contains_key("location"); // the very first preview build
     let had_widget = stored.contains_key("widget");
+    let version = stored.get("version").and_then(Value::as_i64).unwrap_or(0);
     for (k, v) in &stored {
         data[k.as_str()] = v.clone();
     }
@@ -184,6 +186,10 @@ fn load_on(mac: bool, stored: Option<Value>) -> Value {
             strip["hours"] = hours;
             o.insert("taskbar".into(), strip);
         }
+        // Up to 1.1.33 a Mac started without the timing of rain and snow; it is worth its room.
+        if mac && version < 4 && o["taskbar"].is_object() {
+            o["taskbar"]["hint"] = json!(true);
+        }
     }
     data["widget"] = sanitize_widget(&data["widget"].clone(), &widget_defaults());
     data["taskbar"] = sanitize_taskbar(&data["taskbar"].clone(), &taskbar_defaults());
@@ -200,7 +206,7 @@ fn load_on(mac: bool, stored: Option<Value>) -> Value {
     if !data["notifiedAlerts"].is_array() {
         data["notifiedAlerts"] = json!([]);
     }
-    data["version"] = json!(3);
+    data["version"] = json!(4);
     data
 }
 
@@ -316,8 +322,18 @@ mod tests {
     fn the_hours_of_the_first_mac_versions_are_kept() {
         let old = json!({ "menuBarHours": 4, "taskbar": { "condition": true, "highLow": true, "hint": true, "hours": 6 } });
         let mac = load_on(true, Some(old.clone()));
-        assert_eq!(mac["taskbar"], json!({ "condition": false, "highLow": false, "hint": false, "hours": 4 }));
+        assert_eq!(mac["taskbar"], json!({ "condition": false, "highLow": false, "hint": true, "hours": 4 }));
         assert!(mac.get("menuBarHours").is_none());
         assert_eq!(load_on(false, Some(old.clone()))["taskbar"], old["taskbar"]);
+    }
+
+    #[test]
+    fn rain_timing_is_switched_on_once_on_a_mac() {
+        let off = json!({ "version": 3, "taskbar": { "condition": false, "highLow": true, "hint": false, "hours": 6 } });
+        let mut mac = load_on(true, Some(off.clone()));
+        assert_eq!(mac["taskbar"], json!({ "condition": false, "highLow": true, "hint": true, "hours": 6 }));
+        mac["taskbar"]["hint"] = json!(false);
+        assert_eq!(load_on(true, Some(mac))["taskbar"]["hint"], false, "the choice made afterwards stays");
+        assert_eq!(load_on(false, Some(off))["taskbar"]["hint"], false);
     }
 }

@@ -3,33 +3,29 @@
   'use strict';
   var U = window.SkyUI, I = window.SkyIcons, esc = U.esc;
   var root = document.getElementById('root');
-  var state = null, label = null, last = '', dock = false, wantDock = false, room = 0, opt = { condition: true, highLow: true, hint: true, hours: 8 };
+  var state = null, label = null, words = null, last = '', dock = false, wantDock = false, room = 0, opt = { condition: true, highLow: true, hours: 8 };
 
-  function shortEvent(ev) {
-    /* "Severe Thunderstorm Warning" -> "Severe T-Storm Warning"; keep the official wording otherwise */
-    return String(ev || 'Alert').replace(/Thunderstorm/i, 'T-Storm');
-  }
-
-  /* "Special Weather Statement" -> "Special statement": the second line under a statement's topic */
-  function kindOf(ev) {
-    var w = String(ev).replace(/\s+Weather\s+/i, ' ').split(' ');
-    return w.map(function (x, i) { return i ? x.toLowerCase() : x; }).join(' ');
-  }
-
-  function alertBadge(a) {
+  /* What the strip says in words (`strip`) is worked out in crates/core/src/bar.rs, the same for
+     Windows and the Mac; this file only lays it out. */
+  function alertBadge(w, a) {
     var ic = '<i class="p-alert-ic">' + I.gl('alert') + '</i>';
-    /* a statement's name says nothing about the weather, so its topic leads ("Patchy dense fog");
-       how much snow, ice or rain the alert expects goes under it ("Snow 4–8 in") */
-    var lead = a.topic || shortEvent(a.event);
-    var sub = a.amount || (a.topic ? kindOf(a.event) : '');
-    var tip = esc(a.event + (a.topic ? ': ' + a.topic : '') + (a.amount ? ' · ' + a.amount : ''));
-    if (!dock) return '<span class="p-alert" data-open="alerts" title="' + tip + '">' + ic + '<span>' + esc(lead) + '</span></span>';
-    if (!sub) return '<span class="p-alert" data-open="alerts" title="' + tip + '">' + ic + '<span>' + esc(lead) + '</span></span>';
-    return '<span class="p-alert is-topic' + (a.amount ? ' has-amount' : '') + '" data-open="alerts" title="' + tip + '">' + ic + '<span class="d-tx"><b>' + esc(lead) + '</b><span>' + esc(sub) + '</span></span></span>';
+    var tip = esc(a ? a.event + (a.topic ? ': ' + a.topic : '') : w.lead) + esc((w.sub ? '\n' + w.sub : '') + (w.more ? '\n' + w.more + ' more' : ''));
+    var open = '" data-open="alerts" title="' + tip + '">' + ic;
+    /* something more pressing has the room: the badge alone says that there is an alert */
+    if (w.badge) return '<span class="p-alert is-badge' + open + '</span>';
+    var more = dock && w.more ? '<em class="p-more">+' + w.more + '</em>' : '';
+    if (!dock || !w.sub) return '<span class="p-alert' + open + '<span>' + esc(w.lead) + '</span>' + more + '</span>';
+    return '<span class="p-alert is-two' + open + '<span class="d-tx"><b>' + esc(w.lead) + '</b><span>' + esc(w.sub) + '</span></span>' + more + '</span>';
+  }
+
+  function hintPart(h) {
+    var checked = h.kind !== 'unchecked';
+    return '<i class="p-sep"></i><span class="p-hint k-' + h.kind + '" data-open="' + (checked ? 'hourly' : 'alerts') + '">' +
+      I.gl(checked ? U.kindGlyph(h.kind) : 'info') + '<span>' + esc(h.text) + '</span></span>';
   }
 
   function render() {
-    var s = state;
+    var s = state, w = words || {};
     if (!s) return;
     var name = label ? '<span class="p-place">' + esc(label) + '</span>' : '';
     var html, asOf = '', cls = dock ? 'pill is-dock' : 'pill';
@@ -45,24 +41,27 @@
       html = I.wx(c.icon, c.isDay) + '<span class="p-temp">' + U.deg(c.temp) + '</span>';
       if (dock) {
         /* docked on the taskbar: room for the conditions in words and the next few hours */
-        var top = opt.condition ? esc(c.condition || '') : '';
-        var hl = opt.highLow && (t.high != null || t.low != null) ? 'H ' + U.deg(t.high) + ' \u00b7 L ' + U.deg(t.low) : '';
-        if (asOf && (top || hl)) hl = esc(asOf);
+        var top = esc(w.top || '');
+        if (w.feels && !asOf) top += '<i class="d-feels">' + (top ? ' \u00b7 ' : '') + esc(w.feels) + '</i>';
+        var below = esc(w.below || '');
+        if (w.belowShort && w.belowShort !== w.below) below = '<i class="d-long">' + below + '</i><i class="d-short">' + esc(w.belowShort) + '</i>';
+        /* high and low lead to the days ahead */
+        var days = below ? ' data-open="daily"' : '';
+        if (asOf && (top || below)) { below = esc(asOf); days = ''; }
         /* while places take turns, the place's name leads; the icon already tells the conditions */
-        if (label) { hl = hl || (asOf ? esc(asOf) : top); top = esc(label); }
+        if (label) { below = below || (asOf ? esc(asOf) : top); top = esc(label); }
+        var box = '<span class="d-tx' + (label ? ' d-place' : '') + '"' + days + '><b>';
         /* one line when only one of the two is on, so nothing floats off the center line */
-        if (top && hl) html += '<span class="d-tx' + (label ? ' d-place' : '') + '"><b>' + top + '</b><span>' + hl + '</span></span>';
-        else if (top || hl) html += '<span class="d-tx' + (label ? ' d-place' : '') + '"><b>' + (top || hl) + '</b></span>';
+        if (top && below) html += box + top + '</b><span>' + below + '</span></span>';
+        else if (top || below) html += box + (top || below) + '</b></span>';
       } else if (label) html += name;
       else if (t.high != null || t.low != null) html += '<span class="p-hl" title="High / low"><b>' + U.deg(t.high) + '</b><i>/</i><span>' + U.deg(t.low) + '</span></span>';
-      var a = s.alerts && s.alerts[0];
-      var hint = dock && (!opt.hint || asOf) ? '' : U.shortHint(s.nextPrecip, tz);
-      if (a) {
-        cls += ' has-alert sev-' + U.sev(a);
-        html += alertBadge(a);
-      } else if (hint) {
-        html += '<i class="p-sep"></i><span class="p-hint k-' + s.nextPrecip.kind + '">' + I.gl(U.kindGlyph(s.nextPrecip.kind)) + '<span>' + esc(hint) + '</span></span>';
+      var hint = asOf ? null : w.hint;
+      if (w.alert) {
+        cls += ' has-alert sev-' + U.sev(w.alert);
+        html += alertBadge(w.alert, s.alerts && s.alerts[0]);
       }
+      if (hint) html += hintPart(hint);
       if (dock) {
         var hs = (s.hourly || []).slice(1, 1 + opt.hours);
         if (hs.length) html += '<i class="p-sep"></i><span class="d-hours" data-open="hourly">' + hs.map(function (h) {
@@ -83,24 +82,15 @@
   /* Docked: drop the least important parts until the strip fits the free taskbar space. */
   function fit() {
     root.removeAttribute('data-fit'); root.style.maxWidth = '';
-    var tight = root.querySelector('.p-alert.is-tight');
-    if (tight) tight.classList.remove('is-tight');
     if (!dock) return;
-    for (var level = 0; level <= 5 && root.scrollWidth > room; level++) root.setAttribute('data-fit', level);
+    for (var level = 0; level <= 7 && root.scrollWidth > room; level++) root.setAttribute('data-fit', level);
     if (root.scrollWidth <= room) return;
     /* What is still too wide is a long alert name (or the note that the weather is
        unavailable). It is cut short, and when too little of an alert's name would be left to
        read, its badge alone stays. */
     root.style.maxWidth = room + 'px';
-    /* a statement first gives up the line naming its kind, so its topic can be read whole;
-       an expected amount is worth more than the rest of an alert's name, so it stays */
-    var topic = root.querySelector('.p-alert.is-topic:not(.has-amount)');
-    if (topic) {
-      var b = topic.querySelector('b');
-      if (b.scrollWidth > b.clientWidth) topic.classList.add('is-tight');
-    }
-    var name = root.querySelector('.p-alert span');
-    if (name && name.offsetWidth < 56) root.setAttribute('data-fit', 6);
+    var name = root.querySelector('.p-alert > span');
+    if (name && name.offsetWidth < 56) root.setAttribute('data-fit', 8);
   }
 
   function reportSize() {
@@ -131,7 +121,7 @@
     sky.getSettings().then(place);
     if (sky.onDock) { sky.onDock(bar); sky.getDock().then(bar); }
     /* the strip's own feed: the selected place, or each of the places that take turns */
-    function show(b) { if (b && b.state) { state = b.state; label = b.label || null; render(); } }
+    function show(b) { if (b && b.state) { state = b.state; label = b.label || null; words = b.strip; render(); } }
     sky.onBar(show);
     sky.getBar().then(show);
     new ResizeObserver(reportSize).observe(root);

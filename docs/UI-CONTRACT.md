@@ -131,11 +131,13 @@ type WeatherState = {
     endsAt: string | null
     minutesUntil: number | null
     headline: string                     // ready to show: "Rain starting in 25 min", "Snow until 9 PM", "Dry for the next 12 hours"
+    certainty: 'timed' | 'possible' | 'likely' | 'chance' | null   // what it rests on, see revision 10
   }
   minutely: Array<{ time: string, precip: number, kind: 'rain' | 'snow' | 'mix' | null }>   // 15-min steps, next 6 h, precip in inches per 15 min
   hourly: Array<{                        // next 48 h
     time: string, temp: number, feelsLike: number | null, icon: IconKey, isDay: boolean,
-    condition: string, precipProb: number | null, precipAmount: number | null,   // % and inches
+    condition: string, precipProb: number | null, precipAmount: number | null,   // % and inches of water
+    snowAmount: number | null,           // inches of new snow on the ground in this hour
     windSpeed: number | null, windDir: string | null, humidity: number | null
   }>
   daily: Array<{                         // 7 days, first is today
@@ -325,7 +327,7 @@ sky.showContextMenu(): void         // widget + pill: call on right-click (conte
 space left of the Start button. `sky.getDock()` / `sky.onDock(cb)` give `{ room, light }`: the logical
 pixels available (0 when the taskbar has no free stretch, in which case the pill keeps its place by
 the tray) and whether the taskbar is light. `Settings.taskbar = { condition, highLow, hint: boolean, hours: 0|2|4|6|8 }`
-chooses what the strip shows, and on a Mac the menu bar; patch it as a whole object. The pill drops hours, then the hint, then the words to fit.
+chooses what the strip shows, and on a Mac the menu bar; patch it as a whole object. The pill drops hours, then the words, then the hint to fit.
 
 ## Revision 6: mouse battery (removed)
 
@@ -423,11 +425,35 @@ What main guarantees, and what the pages must keep to:
 - `Settings.rotate: string[]`: ZIP codes of saved places that take turns on the taskbar strip or in
   the Mac's menu bar, 10 seconds each (`crates/core/src/bar.rs`). Fewer than two: no rotation, the
   selected place shows. The rest of the app always shows the selected place.
-- `sky.getBar()` / `sky.onBar(cb)` give the strip `{ label, state }`. `label` is the place's name
+- `sky.getBar()` / `sky.onBar(cb)` give the strip `{ label, state, strip }` (`strip`: revision 10). `label` is the place's name
   while places take turns (its ZIP code when two of them share a town's name), otherwise null.
   `pill.html` uses this instead of `getState` / `onState`. Clicking the strip selects the place shown.
 - On a Mac (`data-platform="darwin"`) only `detail.html` and `setup.html` exist. The menu bar item
   is native (`src-tauri/src/macos.rs`). It shows what `Settings.taskbar` chooses, as far as
   about a third of the screen's width and the menus of the app in front allow: hours go first, then
-  the words. On a Mac the words start switched off. The system draws the window buttons at the top left, so
+  the words. On a Mac the conditions and the high and low start switched off. The system draws the window buttons at the top left, so
   `.winctl` is hidden. `data-mac-only` and `data-win-only` mark what belongs to one system.
+
+## Revision 10: what matters most, and how sure it is
+
+- **Order of `alerts`.** By what asks for action now: a warning in effect; a tornado or severe
+  thunderstorm watch in effect; a warning still to come; an advisory or statement in effect; the
+  rest. Severity decides only within a step, so a Tornado Watch never hides a Severe Thunderstorm
+  Warning.
+- **`nextPrecip.certainty`** says what the heads-up rests on. `timed`: the 15-minute model, so
+  minutes and clock times hold. `possible`: that model alone, while the hourly chance is under 30%.
+  `likely` (50% or more) and `chance` (20 to 49%): the hourly chance, so no minute counts. "Dry" is
+  only said when every chance in the period is under 20%, and that is also the lowest chance shown
+  beside an hour or a day.
+- **`hourly[].snowAmount`** is the depth of new snow. Show it instead of `precipAmount`, which is
+  the water in it. Both are what falls during the hour that starts at `time`.
+- **`strip`** holds the words of the taskbar strip, worked out in `crates/core/src/bar.rs` for
+  Windows and the Mac alike, so that the two cannot differ:
+  `{ top, feels, below, belowShort, alert: { lead, sub, severity, more, badge } | null, hint: { kind, text } | null }`.
+  There is one place for a message. It goes to a warning; then rain or snow within 90 minutes or
+  falling; then an advisory in effect; then "Alerts not checked" (`kind: 'unchecked'`); then later
+  rain or snow; then a watch. An alert that gives way keeps its badge (`badge: true`).
+- **Say what is missing.** When a source did not answer, or alerts could not be checked, every page
+  of the detail window says so at the top, and the daily page names the source it really used.
+- **From 18:00 at the place** the strip gives tonight's low and tomorrow's high in place of
+  today's high and low. `feels` is set when it is 10 degrees or more from the temperature.

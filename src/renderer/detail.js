@@ -139,7 +139,10 @@
     $('head-upd').innerHTML = upd;
     syncRefresh();
     var n = $('notice');
-    if (s && s.stale && s.current) { n.hidden = false; n.innerHTML = I.gl('offline') + '<span>' + esc(s.error || 'Couldn\u2019t refresh the forecast.') + ' Last updated ' + esc(U.when(s.updatedAt, tz())) + '.</span>'; }
+    /* part of the forecast is missing, or the alerts are: said on every page, not only in Settings */
+    var gaps = s && s.current && !s.stale ? [s.error || '', s.sources && s.sources.alerts === false ? 'Weather alerts couldn\u2019t be checked.' : ''].filter(Boolean).join(' ') : '';
+    if (gaps) { n.hidden = false; n.innerHTML = I.gl('info') + '<span>' + esc(gaps) + '</span>'; }
+    else if (s && s.stale && s.current) { n.hidden = false; n.innerHTML = I.gl('offline') + '<span>' + esc(s.error || 'Couldn\u2019t refresh the forecast.') + ' Last updated ' + esc(U.when(s.updatedAt, tz())) + '.</span>'; }
     else n.hidden = true;
     var badge = $('nav-badge'), al = (s && s.alerts) || [];
     badge.hidden = !al.length;
@@ -236,19 +239,23 @@
     var known = all.length > 0 || (s.hourly || []).length > 0;
     var tl = np.kind ? U.precipTimeline(steps, t, { height: 46 }) : '';
     var sub = '', body = tl;
-    if (np.kind && np.chance != null) sub = 'Based on the hourly chance of precipitation.';
+    if (np.certainty === 'likely' || np.certainty === 'chance') sub = 'Based on the hourly chance of precipitation.';
+    else if (np.certainty === 'possible') sub = 'Uncertain: the hourly forecast gives it less than a 30% chance.';
     else if (np.kind) {
       var parts = [];
       if (!np.isNow && np.startsAt) parts.push('Starts around ' + U.time(np.startsAt, t));
       if (np.endsAt) parts.push((np.isNow ? 'Expected to end around ' : 'ends around ') + U.time(np.endsAt, t));
       sub = parts.join(', ');
-      var total = steps.reduce(function (a, m) { return a + (m.precip || 0); }, 0);
-      if (total > 0.005) sub += (sub ? ' · ' : '') + '≈ ' + total.toFixed(2) + '″ ' + (np.kind === 'snow' ? 'liquid equivalent ' : '') + 'in the next 6 h';
+      var sum = function (list, key) { return list.reduce(function (a, x) { return a + (x[key] || 0); }, 0); };
+      var total = sum(steps, 'precip'), depth = sum((s.hourly || []).slice(0, 6), 'snowAmount');
+      var much = np.kind !== 'rain' && np.kind !== 'storm' ? (depth >= 0.1 ? depth.toFixed(1) + '″ of snow' : '') : total > 0.005 ? total.toFixed(2) + '″' : '';
+      if (much) sub += (sub ? ' · ' : '') + '≈ ' + much + ' in the next 6 h';
     } else if (known) {
       /* the bar spans exactly the hours the headline speaks for */
       var end = all.length ? new Date(all[all.length - 1].time).getTime() + 900000 : nowMs() + 12 * 3600000;
       var hrs = Math.max(1, Math.round((end - nowMs()) / 3600000));
-      sub = 'No rain or snow expected.';
+      var top = Math.max.apply(null, [0].concat((s.hourly || []).slice(0, 13).map(function (h) { return h.precipProb || 0; })));
+      sub = top > 0 ? 'The hourly chance stays at ' + top + '% or less.' : 'No rain or snow expected.';
       body = '<div class="inc-dry"></div><div class="inc-dry-ticks"><span>Now</span>' + (hrs % 2 ? '' : '<span>+' + hrs / 2 + ' h</span>') + '<span>+' + hrs + ' h</span></div>';
     }
     return '<div class="card card-pad inc ' + (np.kind ? 'k-' + np.kind : 'is-dry') + '"><div class="card-h"><span>' + I.gl('umbrella') + 'Incoming weather</span>' +
@@ -303,7 +310,7 @@
     if (hs.length) {
       html += '<div class="card card-pad stack is-link" data-go="hourly" style="cursor:pointer"><div class="card-h"><span>' + I.gl('clock') + 'Next 12 hours</span><span class="link">All 48 hours' + I.gl('chevron-right') + '</span></div><div class="strip">' +
         hs.map(function (h, i) {
-          return '<div class="strip-h"><span class="strip-t">' + (i === 0 ? 'Now' : esc(U.hour(h.time, zone))) + '</span>' + I.wx(h.icon, h.isDay) + '<span class="strip-v">' + U.deg(h.temp) + '</span><span class="strip-p">' + (h.precipProb >= 15 ? h.precipProb + '%' : '') + '</span></div>';
+          return '<div class="strip-h"><span class="strip-t">' + (i === 0 ? 'Now' : esc(U.hour(h.time, zone))) + '</span>' + I.wx(h.icon, h.isDay) + '<span class="strip-v">' + U.deg(h.temp) + '</span><span class="strip-p">' + (h.precipProb >= 20 ? h.precipProb + '%' : '') + '</span></div>';
         }).join('') + '</div></div>';
     }
     var ds = s.daily || [];
@@ -440,7 +447,7 @@
     tip.innerHTML = '<div class="tip-h">' + I.wx(h.icon, h.isDay) + '<div><b>' + esc(U.weekday(h.time, zone) + ' ' + U.hour(h.time, zone)) + '</b>' + esc(h.condition) + '</div></div>' +
       '<div class="tip-big">' + U.deg(h.temp) + (h.feelsLike != null ? '<small>Feels like ' + U.deg(h.feelsLike) + '</small>' : '') + '</div>' +
       '<div class="tip-r"><span>Chance of precipitation</span><b>' + U.num(h.precipProb, '%') + '</b></div>' +
-      (h.precipAmount ? '<div class="tip-r"><span>Amount</span><b>' + h.precipAmount.toFixed(2) + '″</b></div>' : '') +
+      (amount(h) ? '<div class="tip-r"><span>Amount</span><b>' + amount(h, true) + '</b></div>' : '') +
       '<div class="tip-r"><span>Wind</span><b>' + U.num(h.windSpeed, ' mph') + ' ' + esc(h.windDir || '') + '</b></div>' +
       '<div class="tip-r"><span>Humidity</span><b>' + U.num(h.humidity, '%') + '</b></div>';
     tip.hidden = false;
@@ -466,6 +473,9 @@
     el.innerHTML = chartSvg(state.hourly.slice(0, 48), w);
   }
 
+  /* how much falls in an hour: snow by its depth, rain as water */
+  function amount(h, word) { return h.snowAmount ? h.snowAmount.toFixed(1) + '″' + (word ? ' snow' : '') : h.precipAmount ? h.precipAmount.toFixed(2) + '″' : ''; }
+
   function renderHourly() {
     var s = state, zone = tz(), hs = (s.hourly || []).slice(0, 48);
     if (!hs.length) { put($('sec-hourly'), '<div class="empty"><span class="empty-ic is-muted">' + I.gl('clock') + '</span><h2>No hourly forecast</h2><p>Hourly data isn’t available right now.</p></div>'); return; }
@@ -485,7 +495,7 @@
       html += '<div class="hr-row"><span class="hr-t">' + (i === 0 ? 'Now' : esc(U.hour(h.time, zone))) + '</span>' + I.wx(h.icon, h.isDay) +
         '<span class="hr-c">' + esc(h.condition) + '</span><span class="hr-v r">' + U.deg(h.temp) + '</span><span class="hr-n r">' + U.deg(h.feelsLike) + '</span>' +
         '<span class="hr-pop' + (p >= 30 ? ' is-on' : '') + '" style="padding-left:14px"><i><b style="width:' + p + '%"></b></i><span>' + (h.precipProb == null ? '–' : p + '%') + '</span></span>' +
-        '<span class="hr-n r">' + (h.precipAmount ? h.precipAmount.toFixed(2) + '″' : '–') + '</span>' +
+        '<span class="hr-n r">' + (amount(h) || '–') + '</span>' +
         '<span class="hr-n r">' + (h.windSpeed == null ? '–' : h.windSpeed + ' mph ' + esc(h.windDir || '')) + '</span><span class="hr-n r">' + U.num(h.humidity, '%') + '</span></div>';
     });
     html += '</div>';
@@ -522,14 +532,14 @@
     if (!ds.length) { put($('sec-daily'), '<div class="empty"><span class="empty-ic is-muted">' + I.gl('calendar') + '</span><h2>No daily forecast</h2><p>The 7-day forecast isn’t available right now.</p></div>'); return; }
     if (!openDays) openDays = new Set([ds[0].date]);
     var rg = weekRange(ds, s.current && s.current.temp);
-    var html = '<h1 class="page-title">7-day forecast</h1><p class="page-sub">National Weather Service forecast for ' + esc(s.location ? s.location.city + ', ' + s.location.state : 'your area') + '. Select a day for the full text.</p><div class="card dy">';
+    var html = '<h1 class="page-title">7-day forecast</h1><p class="page-sub">' + (s.sources && s.sources.nws === false ? 'Open-Meteo' : 'National Weather Service') + ' forecast for ' + esc(s.location ? s.location.city + ', ' + s.location.state : 'your area') + '. Select a day for the full text.</p><div class="card dy">';
     ds.forEach(function (d, i) {
       var open = openDays.has(d.date);
       var both = d.dayText && d.nightText;
       html += '<div class="dy-item' + (open ? ' is-open' : '') + '"><button class="dy-row" aria-expanded="' + open + '" data-day="' + esc(d.date) + '">' +
         '<span class="dy-n"><b>' + esc(i === 0 ? 'Today' : U.dateWeekdayLong(d.date) || d.name) + '</b><small>' + esc(U.dateLabel(d.date)) + '</small></span>' +
         I.wx(d.icon, d.dayPart !== false) + '<span class="dy-c">' + esc(d.condition) + '</span>' +
-        '<span class="dy-p">' + (d.precipProb != null && d.precipProb >= 10 ? I.gl('drop') + d.precipProb + '%' : '') + '</span>' +
+        '<span class="dy-p">' + (d.precipProb != null && d.precipProb >= 20 ? I.gl('drop') + d.precipProb + '%' : '') + '</span>' +
         '<span class="dy-lo">' + U.deg(d.low) + '</span>' + rangeBar(d, rg[0], rg[1], i === 0 && s.current ? s.current.temp : null) + '<span class="dy-hi">' + U.deg(d.high) + '</span>' +
         '<span class="dy-chev">' + I.gl('chevron-down') + '</span></button>' +
         '<div class="dy-more"><div>' +
@@ -568,7 +578,7 @@
       return;
     }
     var now = new Date(nowMs()).toISOString();
-    var html = '<h1 class="page-title">Alerts</h1><p class="page-sub">' + al.length + ' official ' + (al.length === 1 ? 'alert' : 'alerts') + ' in effect for ' + where + ', most severe first.' +
+    var html = '<h1 class="page-title">Alerts</h1><p class="page-sub">' + al.length + ' official ' + (al.length === 1 ? 'alert' : 'alerts') + ' in effect for ' + where + ', most pressing first.' +
       (unchecked ? (s.alertsAt ? ' Last checked ' + esc(U.when(s.alertsAt, zone, now)) + ', so newer alerts may be missing.' : ' The list couldn’t be checked again, so newer alerts may be missing.') : '') + '</p>';
     al.forEach(function (a) {
       var sv = U.sev(a);

@@ -985,13 +985,21 @@ fn pill_geometry(app: &AppHandle, width: i32) -> (i32, i32, i32) {
 fn place_pill(app: &AppHandle) {
     let Some(w) = window(app, "pill") else { return };
     let st = shared(app);
-    let width = st.sizes.lock().unwrap().get("pill").map(|s| s.0 as i32).unwrap_or(180);
-    let (x, y, height) = pill_geometry(app, width);
-    st.sizes.lock().unwrap().insert("pill".into(), (width as u32, height as u32));
-    // The dock has one fixed home; only the floating pill remembers where it was dragged.
-    let (x, y) = if shared(app).dock.lock().unwrap().0 > 0 { (x, y) } else { saved_point(&setting(app, "pillPos")).unwrap_or((x, y)) };
-    let _ = w.set_size(PhysicalSize::new(width as u32, height as u32));
-    let _ = w.set_position(PhysicalPosition::new(x, y));
+    let width_asked = || st.sizes.lock().unwrap().get("pill").map_or(180, |s| s.0);
+    loop {
+        let width = width_asked();
+        let (x, y, height) = pill_geometry(app, width as i32);
+        // The page may have asked for another width while the taskbar was measured: that one is
+        // kept, and the strip is placed again for it. Otherwise it would stay cut off.
+        st.sizes.lock().unwrap().entry("pill".into()).or_insert((width, 0)).1 = height as u32;
+        // The dock has one fixed home; only the floating pill remembers where it was dragged.
+        let (x, y) = if st.dock.lock().unwrap().0 > 0 { (x, y) } else { saved_point(&setting(app, "pillPos")).unwrap_or((x, y)) };
+        let _ = w.set_size(PhysicalSize::new(width, height as u32));
+        let _ = w.set_position(PhysicalPosition::new(x, y));
+        if width_asked() == width {
+            return;
+        }
+    }
 }
 
 /// The taskbar pill has its own webview, so it only exists in "taskbar" mode.

@@ -12,6 +12,8 @@
 
 **Snow as snow.** The hourly page shows inches of new snow instead of the water in it.
 
+**Never cut off.** On Windows the taskbar weather could start too narrow, with its words cut off until the next change. That is fixed.
+
 **On a Mac.** The sky's symbol stays beside an alert, the small text is larger and darker, and the timing of rain and snow is now on. You can turn it off in Settings, under Menu bar.
 
 ## WeathaDock 1.1.33

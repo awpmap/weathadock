@@ -277,7 +277,7 @@ pub fn open_meteo_url(lat: f64, lon: f64) -> String {
 &minutely_15=precipitation,snowfall,weather_code\
 &hourly=temperature_2m,relative_humidity_2m,dew_point_2m,precipitation_probability,precipitation,snowfall,weather_code,wind_speed_10m,wind_direction_10m,visibility,uv_index,is_day\
 &daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,precipitation_probability_max\
-&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&timezone=auto&timeformat=unixtime&forecast_days=8&forecast_minutely_15=52&past_minutely_15=0"
+&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&timezone=auto&timeformat=unixtime&forecast_days=15&forecast_hours=72&forecast_minutely_15=52&past_minutely_15=0"
     )
 }
 
@@ -710,7 +710,7 @@ fn build_daily(nws: Option<&NwsData>, om: Option<&Value>, now: i64, offset: i32,
         }
     }
     if let Some(o) = om.and_then(|o| o.get("daily")).filter(|o| o.get("time").map_or(false, Value::is_array)) {
-        let om_offset = om.and_then(|o| num(&o["utc_offset_seconds"])).unwrap_or(0.0).clamp(-86_400.0, 86_400.0) as i64 * 1000;
+        let om_offset = om_offset(om) as i64 * 1000;
         for (i, t) in o["time"].as_array().into_iter().flatten().enumerate() {
             let Some(ms) = stamp_ms(t, now) else { continue };
             let Some(di) = find(&days, iso(ms + om_offset).get(..10).unwrap_or("")) else { continue };
@@ -744,6 +744,29 @@ fn build_daily(nws: Option<&NwsData>, om: Option<&Value>, now: i64, offset: i32,
     }
     let kept = if nws_high.is_number() { json!({ "date": today, "value": nws_high }) } else { Value::Null };
     (days, kept)
+}
+
+/// The offset Open-Meteo's times of day are in.
+fn om_offset(om: Option<&Value>) -> i32 {
+    om.and_then(|o| num(&o["utc_offset_seconds"])).unwrap_or(0.0).clamp(-86_399.0, 86_399.0) as i32
+}
+
+/// The days after the seven of the forecast, as a rough guide: Open-Meteo's alone, since the Weather
+/// Service looks no further than a week ahead.
+fn build_outlook(om: Option<&Value>, now: i64, offset: i32) -> Vec<Value> {
+    let (first, end) = (add_days(&local_date(now, offset), 7), add_days(&local_date(now, offset), 14));
+    let Some(o) = om.and_then(|o| o.get("daily")) else { return Vec::new() };
+    let row = |(i, t): (usize, &Value)| {
+        let date = local_date(stamp_ms(t, now)?, om_offset(om));
+        let (high, low) = (round(&at(o, "temperature_2m_max", i)), round(&at(o, "temperature_2m_min", i)));
+        if date < first || date >= end || high.is_null() || low.is_null() {
+            return None;
+        }
+        let (icon, words) = wmo(code_of(&at(o, "weather_code", i)));
+        Some(json!({ "date": date, "name": weekday(&date), "high": high, "low": low, "icon": icon, "condition": words,
+            "precipProb": opt(num(&at(o, "precipitation_probability_max", i))) }))
+    };
+    o["time"].as_array().into_iter().flatten().enumerate().filter_map(row).collect()
 }
 
 /// How long after the last successful check the alerts shown still count as checked.
@@ -1534,6 +1557,7 @@ pub fn build_state(loc: &Value, nws: Option<&NwsData>, om: Option<&Value>, readi
         "minutely": steps_json(&steps),
         "hourly": hourly,
         "daily": daily,
+        "outlook": build_outlook(om, now, offset),
         "alerts": alerts,
         "alertsAt": alerts_at,
         "nwsHigh": nws_high,
@@ -1611,7 +1635,7 @@ pub fn advance(state: &Value, now: i64) -> Option<Value> {
     next["minutely"] = steps_json(&steps);
     next["current"] = current;
     next["hourly"] = json!(hourly);
-    next["daily"] = json!(daily);
+    next["daily"] = json!(daily); // after midnight its last day is the first of `outlook`, until the next refresh
     next["alerts"] = json!(alerts);
     next["sources"]["alerts"] = json!(alerts_checked(&state["alertsAt"], now));
     (next != *state).then_some(next)
@@ -1697,6 +1721,6 @@ pub fn empty_state(status: &str, error: Option<&str>, loc: Option<&Value>) -> Va
         "sources": { "nws": false, "openMeteo": false, "alerts": false },
         "location": location, "current": null, "today": null,
         "nextPrecip": { "kind": null, "certainty": null, "isNow": false, "startsAt": null, "endsAt": null, "minutesUntil": null, "chance": null, "headline": "" },
-        "minutely": [], "hourly": [], "daily": [], "alerts": [],
+        "minutely": [], "hourly": [], "daily": [], "outlook": [], "alerts": [],
     })
 }

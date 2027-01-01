@@ -1,3 +1,9 @@
+## WeathaDock 1.1.35
+
+**A 14-day forecast.** The daily page now goes two weeks ahead. Days 8 to 14 stand apart, faded, as a rough guide: a forecast that far out is right only about half the time, and it will change. The first 7 days are still the National Weather Service's.
+
+**The week comes first.** On the Overview, the days ahead now sit right under the current conditions.
+
 ## WeathaDock 1.1.34
 
 **The alert that matters now comes first.** A warning in effect always leads. A Tornado Watch no longer hides a Severe Thunderstorm Warning. The taskbar and the menu bar also say until when: "Tornado Warning, until 4:45 PM".

@@ -212,6 +212,13 @@ button.card:hover, .card.is-link:hover { background: var(--fill-2); }
 .dy-lo { text-align: right; color: var(--t2); }
 .dy-hi { text-align: right; font-weight: 600; }
 .dy-row .range { height: 6px; }
+/* the second week steps back: a guide, not a promise */
+.dy-far { margin: 26px 0 2px; font-size: 16px; font-weight: 650; }
+.dy.is-far { background: none; }
+.dy.is-far .dy-row { height: 46px; cursor: default; }
+.dy.is-far .dy-row:hover { background: none; }
+.dy.is-far :is(.wx, .range) { opacity: 0.6; }
+.dy.is-far :is(.dy-n b, .dy-hi) { font-weight: 500; color: var(--t2); }
 .dy-chev { font-size: 15px; color: var(--t3); justify-self: end; transition: transform 0.25s var(--ease); display: inline-flex; }
 .dy-row[aria-expanded="true"] .dy-chev { transform: rotate(180deg); }
 .dy-more { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 0.3s var(--ease); }

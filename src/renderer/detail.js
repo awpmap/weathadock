@@ -277,6 +277,23 @@
     return n < 1 ? 'less than a mile away' : n === 1 ? '1 mile away' : n + ' miles away';
   }
 
+  function weekCard(s) {
+    var ds = s.daily || [];
+    if (!ds.length) return '';
+    return '<div class="card card-pad is-link" data-go="daily" style="cursor:pointer"><div class="card-h"><span>' + I.gl('calendar') + 'This week</span><span class="link">' + ((s.outlook || []).length ? '14-day' : '7-day') + ' forecast' + I.gl('chevron-right') + '</span></div><div class="strip">' +
+      ds.map(function (d) {
+        return '<div class="week-d"><span class="week-n">' + esc(d.name) + '</span>' + I.wx(d.icon, d.dayPart !== false) + '<span class="week-hl">' + U.deg(d.high) + '<span>' + U.deg(d.low) + '</span></span><span class="strip-p">' + (d.precipProb >= 20 ? d.precipProb + '%' : '') + '</span></div>';
+      }).join('') + '</div></div>';
+  }
+  function hoursCard(s, zone) {
+    var hs = (s.hourly || []).slice(0, 12);
+    if (!hs.length) return '';
+    return '<div class="card card-pad stack is-link" data-go="hourly" style="cursor:pointer"><div class="card-h"><span>' + I.gl('clock') + 'Next 12 hours</span><span class="link">All 48 hours' + I.gl('chevron-right') + '</span></div><div class="strip">' +
+      hs.map(function (h, i) {
+        return '<div class="strip-h"><span class="strip-t">' + (i === 0 ? 'Now' : esc(U.hour(h.time, zone))) + '</span>' + I.wx(h.icon, h.isDay) + '<span class="strip-v">' + U.deg(h.temp) + '</span><span class="strip-p">' + (h.precipProb >= 20 ? h.precipProb + '%' : '') + '</span></div>';
+      }).join('') + '</div></div>';
+  }
+
   function renderOverview() {
     var s = state, c = s.current, t = s.today || {}, zone = tz();
     var html = '';
@@ -292,12 +309,15 @@
       '<div class="ov-icon">' + I.wx(c.icon, c.isDay, { animated: true }) + '</div>' +
       (t.summary ? '<p class="ov-sum">' + esc(t.summary) + '</p>' : '') + '</div>';
 
+    /* what people open the window for comes first: the days ahead, then rain and the hours */
+    html += weekCard(s);
     var sun = sunCard(s);
-    html += '<div class="grid-2' + (sun ? '' : ' is-single') + '">' + incomingCard(s) + sun + '</div>';
+    html += '<div class="grid-2 stack' + (sun ? '' : ' is-single') + '">' + incomingCard(s) + sun + '</div>';
+    html += hoursCard(s, zone);
 
     var gust = c.windGust != null && c.windGust > (c.windSpeed || 0) ? 'Gusts to ' + c.windGust + ' mph' : windWord(c.windSpeed);
     var uvPos = c.uvIndex == null ? 0 : Math.min(100, (c.uvIndex / 11) * 100);
-    html += '<div class="grid-3">' +
+    html += '<div class="grid-3 stack">' +
       tile('wind', 'Wind', U.num(c.windSpeed), 'mph ' + esc(c.windDir || ''), esc(gust), compass(c.windDir)) +
       tile('humidity', 'Humidity', U.num(c.humidity), '%', c.dewPoint != null ? 'Dew point ' + U.deg(c.dewPoint) : '') +
       tile('sunny', 'UV index', U.num(c.uvIndex), esc(uvWord(c.uvIndex)), '<div class="uv-bar"><i style="left:' + uvPos.toFixed(0) + '%"></i></div>') +
@@ -306,20 +326,6 @@
       tile('thermo', 'Feels like', U.deg(c.feelsLike), '', c.feelsLike == null || c.temp == null ? '' : c.feelsLike < c.temp - 2 ? (c.temp >= 80 ? 'Dry air makes it feel cooler' : 'Wind makes it feel colder') : c.feelsLike > c.temp + 2 ? 'Humidity makes it feel warmer' : 'Close to the actual temperature') +
       '</div>';
 
-    var hs = (s.hourly || []).slice(0, 12);
-    if (hs.length) {
-      html += '<div class="card card-pad stack is-link" data-go="hourly" style="cursor:pointer"><div class="card-h"><span>' + I.gl('clock') + 'Next 12 hours</span><span class="link">All 48 hours' + I.gl('chevron-right') + '</span></div><div class="strip">' +
-        hs.map(function (h, i) {
-          return '<div class="strip-h"><span class="strip-t">' + (i === 0 ? 'Now' : esc(U.hour(h.time, zone))) + '</span>' + I.wx(h.icon, h.isDay) + '<span class="strip-v">' + U.deg(h.temp) + '</span><span class="strip-p">' + (h.precipProb >= 20 ? h.precipProb + '%' : '') + '</span></div>';
-        }).join('') + '</div></div>';
-    }
-    var ds = s.daily || [];
-    if (ds.length) {
-      html += '<div class="card card-pad stack is-link" data-go="daily" style="cursor:pointer"><div class="card-h"><span>' + I.gl('calendar') + 'This week</span><span class="link">7-day forecast' + I.gl('chevron-right') + '</span></div><div class="strip">' +
-        ds.map(function (d) {
-          return '<div class="week-d"><span class="week-n">' + esc(d.name) + '</span>' + I.wx(d.icon, d.dayPart !== false) + '<span class="week-hl">' + U.deg(d.high) + '<span>' + U.deg(d.low) + '</span></span><span class="strip-p">' + (d.precipProb >= 20 ? d.precipProb + '%' : '') + '</span></div>';
-        }).join('') + '</div></div>';
-    }
     put($('sec-overview'), html);
   }
 
@@ -526,13 +532,13 @@
   }).observe(main);
   main.addEventListener('scroll', hideTip, { passive: true });
 
-  /* ---------- 7-day ---------- */
+  /* ---------- 14-day ---------- */
   function renderDaily() {
-    var s = state, ds = s.daily || [], zone = tz();
-    if (!ds.length) { put($('sec-daily'), '<div class="empty"><span class="empty-ic is-muted">' + I.gl('calendar') + '</span><h2>No daily forecast</h2><p>The 7-day forecast isn’t available right now.</p></div>'); return; }
+    var s = state, ds = s.daily || [], out = s.outlook || [], zone = tz();
+    if (!ds.length) { put($('sec-daily'), '<div class="empty"><span class="empty-ic is-muted">' + I.gl('calendar') + '</span><h2>No daily forecast</h2><p>The daily forecast isn’t available right now.</p></div>'); return; }
     if (!openDays) openDays = new Set([ds[0].date]);
-    var rg = weekRange(ds, s.current && s.current.temp);
-    var html = '<h1 class="page-title">7-day forecast</h1><p class="page-sub">' + (s.sources && s.sources.nws === false ? 'Open-Meteo' : 'National Weather Service') + ' forecast for ' + esc(s.location ? s.location.city + ', ' + s.location.state : 'your area') + '. Select a day for the full text.</p><div class="card dy">';
+    var rg = weekRange(ds.concat(out), s.current && s.current.temp);
+    var html = '<h1 class="page-title">' + (out.length ? '14-day' : '7-day') + ' forecast</h1><p class="page-sub">' + (s.sources && s.sources.nws === false ? 'Open-Meteo' : 'National Weather Service') + ' forecast for the next 7 days in ' + esc(s.location ? s.location.city + ', ' + s.location.state : 'your area') + '. Select a day for the full text.</p><div class="card dy">';
     ds.forEach(function (d, i) {
       var open = openDays.has(d.date);
       var both = d.dayText && d.nightText;
@@ -552,6 +558,14 @@
         '</div></div></div>';
     });
     html += '</div>';
+    if (out.length) {
+      html += '<h2 class="dy-far">Days 8 to 14: a rough guide</h2><p class="page-sub">Forecasts this far ahead are right only about half the time, and these days will change. They come from Open-Meteo\u2019s computer models.</p><div class="card dy is-far">' +
+        out.map(function (d) {
+          return '<div class="dy-item"><div class="dy-row"><span class="dy-n"><b>' + esc(U.dateWeekdayLong(d.date) || d.name) + '</b><small>' + esc(U.dateLabel(d.date)) + '</small></span>' +
+            I.wx(d.icon, true) + '<span class="dy-c">' + esc(d.condition) + '</span><span class="dy-p">' + (d.precipProb >= 20 ? I.gl('drop') + d.precipProb + '%' : '') + '</span>' +
+            '<span class="dy-lo">' + U.deg(d.low) + '</span>' + rangeBar(d, rg[0], rg[1], null) + '<span class="dy-hi">' + U.deg(d.high) + '</span><span></span></div></div>';
+        }).join('') + '</div>';
+    }
     put($('sec-daily'), html);
   }
   $('sec-daily').addEventListener('click', function (e) {

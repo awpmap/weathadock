@@ -78,7 +78,7 @@ test("the window says what is missing and where the forecast really comes from",
   await page.locator("#notice:not([hidden])").waitFor();
   assert.match(await text(page, "#notice"), /National Weather Service did not respond.*alerts couldn’t be checked/);
   await page.goto("http://app.test/detail.html?scenario=clear-day&nws=0&section=daily");
-  await page.locator("#sec-daily .page-sub").waitFor();
+  await page.locator("#sec-daily .page-sub").first().waitFor();
   assert.match(await text(page, "#sec-daily .page-sub"), /^Open-Meteo forecast/);
   await done(page);
 });
@@ -96,5 +96,17 @@ test("the widget's picture for tonight is a night one", async () => {
   const has = (i, paint) => page.locator(".wv-d").nth(i).locator(`[fill="url(#sk-${paint})"]`).count();
   assert.ok(await has(0, "moon") > 0 && await has(0, "sun") === 0, "tonight");
   assert.ok(await has(1, "sun") > 0, "tomorrow");
+  await done(page);
+});
+
+test("days 8 to 14 stand apart as a rough guide, and the week comes first on the overview", async () => {
+  const page = await open("detail.html?scenario=rain-soon&section=daily");
+  await page.locator(".dy.is-far").waitFor();
+  assert.equal(await page.locator(".dy:not(.is-far) .dy-item").count(), 7);
+  assert.equal(await page.locator(".dy.is-far .dy-item").count(), 7);
+  assert.match(await text(page, ".dy-far"), /rough guide/);
+  await page.goto("http://app.test/detail.html?scenario=rain-soon");
+  await page.locator("#sec-overview .card").first().waitFor();
+  assert.match(await text(page, "#sec-overview .card"), /^This week\s+14-day forecast/);
   await done(page);
 });

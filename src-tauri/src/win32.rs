@@ -211,6 +211,11 @@ pub fn set_topmost(h: Handle, on: bool) {
     }
 }
 /// Bring to the front of the normal windows without taking focus or staying always-on-top.
+/// Whether the keyboard goes to this window.
+pub fn is_foreground(h: Handle) -> bool {
+    unsafe { GetForegroundWindow() == hwnd(h) }
+}
+
 pub fn raise(h: Handle) {
     unsafe {
         let _ = SetWindowPos(hwnd(h), Some(HWND_TOPMOST), 0, 0, 0, 0, KEEP);

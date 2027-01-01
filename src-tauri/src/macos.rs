@@ -15,7 +15,7 @@ use objc2::{define_class, msg_send, AllocAnyThread, MainThreadMarker, MainThread
 use objc2_app_kit::{
     NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSAttributedStringNSStringDrawing, NSBezierPath, NSCellImagePosition, NSColor, NSFont, NSFontAttributeName,
     NSFontWeightMedium, NSFontWeightRegular, NSFontWeightSemibold, NSForegroundColorAttributeName, NSImage, NSImageCacheMode, NSImageSymbolConfiguration, NSRunningApplication,
-    NSScreen, NSStatusBarButton, NSStatusItem, NSVariableStatusItemLength, NSWindowDidChangeOcclusionStateNotification, NSWindowOcclusionState, NSWorkspace,
+    NSScreen, NSStatusBarButton, NSStatusItem, NSVariableStatusItemLength, NSWindow, NSWindowButton, NSWindowDidChangeOcclusionStateNotification, NSWindowOcclusionState, NSWorkspace,
     NSWorkspaceDidActivateApplicationNotification,
 };
 use objc2_foundation::{NSArray, NSAttributedString, NSBundle, NSDictionary, NSError, NSNotification, NSNotificationCenter, NSNumber, NSPoint, NSRect, NSSize, NSString, NSUserDefaults};
@@ -485,6 +485,20 @@ fn render(status: &NSStatusItem, mtm: MainThreadMarker) {
         let needs = draw(&button, item);
         crate::trace(format!("menu bar: {:?} {:?} needs={needs:.0} widest={widest:.0}", item.symbol, item.text));
         status.setLength(if widest > 0.0 { widest.ceil() } else { NSVariableStatusItemLength });
+    });
+}
+
+/// A panel without the close, minimize and zoom buttons, which still has the system's round corners.
+pub fn hide_window_buttons(window: &tauri::WebviewWindow) {
+    let w = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        let Ok(raw) = w.ns_window() else { return };
+        let window: &NSWindow = unsafe { &*raw.cast() };
+        for kind in [NSWindowButton::CloseButton, NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton] {
+            if let Some(button) = window.standardWindowButton(kind) {
+                button.setHidden(true);
+            }
+        }
     });
 }
 

@@ -20,7 +20,7 @@
 
   function hintPart(h) {
     var checked = h.kind !== 'unchecked';
-    return '<i class="p-sep"></i><span class="p-hint k-' + h.kind + '" data-open="' + (checked ? 'hourly' : 'alerts') + '">' +
+    return '<i class="p-sep"></i><span class="p-hint k-' + h.kind + '"' + (checked ? '' : ' data-open="alerts"') + '>' +
       I.gl(checked ? U.kindGlyph(h.kind) : 'info') + '<span>' + esc(h.text) + '</span></span>';
   }
 
@@ -45,12 +45,10 @@
         if (w.feels && !asOf) top += '<i class="d-feels">' + (top ? ' \u00b7 ' : '') + esc(w.feels) + '</i>';
         var below = esc(w.below || '');
         if (w.belowShort && w.belowShort !== w.below) below = '<i class="d-long">' + below + '</i><i class="d-short">' + esc(w.belowShort) + '</i>';
-        /* high and low lead to the days ahead */
-        var days = below ? ' data-open="daily"' : '';
-        if (asOf && (top || below)) { below = esc(asOf); days = ''; }
+        if (asOf && (top || below)) { below = esc(asOf); }
         /* while places take turns, the place's name leads; the icon already tells the conditions */
         if (label) { below = below || (asOf ? esc(asOf) : top); top = esc(label); }
-        var box = '<span class="d-tx' + (label ? ' d-place' : '') + '"' + days + '><b>';
+        var box = '<span class="d-tx' + (label ? ' d-place' : '') + '"><b>';
         /* one line when only one of the two is on, so nothing floats off the center line */
         if (top && below) html += box + top + '</b><span>' + below + '</span></span>';
         else if (top || below) html += box + (top || below) + '</b></span>';
@@ -64,7 +62,7 @@
       if (hint) html += hintPart(hint);
       if (dock) {
         var hs = (s.hourly || []).slice(1, 1 + opt.hours);
-        if (hs.length) html += '<i class="p-sep"></i><span class="d-hours" data-open="hourly">' + hs.map(function (h) {
+        if (hs.length) html += '<i class="p-sep"></i><span class="d-hours">' + hs.map(function (h) {
           return '<span class="d-h">' + I.wx(h.icon, h.isDay) + '<span class="d-tx"><b>' + U.deg(h.temp) + '</b><span>' + esc(U.hour(h.time, tz)) + '</span></span></span>';
         }).join('') + '</span>';
       }

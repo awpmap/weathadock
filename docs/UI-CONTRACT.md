@@ -466,3 +466,15 @@ What main guarantees, and what the pages must keep to:
 - It is shown only in the detail window and in the iPhone app, apart from the week, faded, and
   with a line saying how far such a forecast can be trusted (about half the time at ten days and
   beyond, says NOAA). Never on the strip, in the menu bar or in the widget.
+
+## Revision 12: the quick look
+
+- **`quick.html`** is a panel 360 px wide that opens beside the taskbar strip, the tray icon or the
+  menu bar item when one of them is clicked: the alert, rain or snow timing, the next hours and the
+  week, drawn by `widget-view.js`. It reports its height with `setContentSize`, and the app then
+  places and shows it.
+- From the pill, `openDetail('alerts')` still opens the full window. Every other section opens the
+  quick look, and a second click closes it.
+- From the quick look, `openDetail(section)` closes it and opens the full window there, and
+  `windowControl('close')` (Escape) closes it. So does a click anywhere else.
+- The desktop widget shows all of this already, so a click on it opens the full window as before.

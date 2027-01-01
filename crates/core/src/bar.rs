@@ -326,6 +326,17 @@ fn hint_symbol(kind: &str) -> &'static str {
     }
 }
 
+/// Where a panel of `size` goes to stand beside `thing` (x, y, width, height) within the work area:
+/// above what sits at the bottom of the screen, below what sits at the top, in line with the left
+/// end of something wide and centered on something small.
+pub fn beside(thing: (i32, i32, i32, i32), size: (i32, i32), area: (i32, i32, i32, i32), gap: i32) -> (i32, i32) {
+    let (x, y, w, h) = thing;
+    let left = if w > size.0 { x } else { x + (w - size.0) / 2 };
+    let low = y + h / 2 > area.1 + area.3 / 2;
+    let most = area.0 + area.2 - size.0 - gap;
+    (left.min(most).max(area.0 + gap), if low { (area.1 + area.3 - size.1 - gap).max(area.1) } else { area.1 + gap })
+}
+
 /// Which of the hours to show when only `room` of `all` fit. With fewer than six, every second
 /// hour reaches twice as far: 4, 6, 8 and 10 PM instead of 4 to 7 PM.
 pub fn hours_in(room: usize, all: usize) -> Vec<usize> {
@@ -536,6 +547,16 @@ mod tests {
         s["current"]["condition"] = json!("Snow");
         s["stale"] = json!(true);
         assert_eq!(strip(&s, &all(), NOW).feels, "");
+    }
+
+    #[test]
+    fn a_panel_stands_beside_what_was_clicked() {
+        let (size, full_hd) = ((360, 600), (0, 0, 1920, 1032));
+        assert_eq!(beside((12, 1032, 900, 48), size, full_hd, 8), (12, 424), "the strip");
+        assert_eq!(beside((1700, 1040, 24, 32), size, full_hd, 8), (1532, 424), "the tray icon: centered, if it fits");
+        assert_eq!(beside((900, 0, 300, 24), size, (0, 24, 1440, 876), 8), (870, 32), "the menu bar");
+        assert_eq!(beside((-1900, 1060, 800, 40), size, (-1920, 20, 1920, 1040), 8), (-1900, 452), "a screen to the left");
+        assert_eq!(beside((0, 560, 300, 40), (360, 700), (0, 0, 800, 560), 8).1, 0, "too tall: from the top");
     }
 
     #[test]

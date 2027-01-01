@@ -140,7 +140,7 @@
     syncRefresh();
     var n = $('notice');
     /* part of the forecast is missing, or the alerts are: said on every page, not only in Settings */
-    var gaps = s && s.current && !s.stale ? [s.error || '', s.sources && s.sources.alerts === false ? 'Weather alerts couldn\u2019t be checked.' : ''].filter(Boolean).join(' ') : '';
+    var gaps = U.gaps(s);
     if (gaps) { n.hidden = false; n.innerHTML = I.gl('info') + '<span>' + esc(gaps) + '</span>'; }
     else if (s && s.stale && s.current) { n.hidden = false; n.innerHTML = I.gl('offline') + '<span>' + esc(s.error || 'Couldn\u2019t refresh the forecast.') + ' Last updated ' + esc(U.when(s.updatedAt, tz())) + '.</span>'; }
     else n.hidden = true;

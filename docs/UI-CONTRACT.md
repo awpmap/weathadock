@@ -478,3 +478,19 @@ What main guarantees, and what the pages must keep to:
 - From the quick look, `openDetail(section)` closes it and opens the full window there, and
   `windowControl('close')` (Escape) closes it. So does a click anywhere else.
 - The desktop widget shows all of this already, so a click on it opens the full window as before.
+
+## Revision 13: notices, radar, amounts, ranges
+
+- **Settings** `alertLevel` (`all` | `warnings`), `rainNotices` (boolean, off at first) and
+  `quietHours` (`{ on, from, to }`, whole hours by the computer's clock). In quiet hours only warnings
+  come through; other alerts are announced afterwards if they still hold, and rain is not announced.
+  Rain or snow is announced about 15 minutes ahead, only when `nextPrecip.certainty` is `timed`, and
+  at most once in two hours for a place. A click on a notification opens its place.
+- **`radar`** is the address of the Weather Service's page for the radar that covers the place, or
+  null. Pages ask for it with `sky.openRadar()`; they never pass an address.
+- **`daily[].amount`** is what the forecasters' own text says will fall that day and night
+  ("Snow 3–7 in"), or "". Under half an inch of snow or a quarter inch of rain is left out.
+- **`alerts[].parts`** is the description as `[{ title, lines }]` ("What", "Where", "Impacts").
+- **`outlook[].highRange` and `lowRange`** are `[low end, high end]`: 8 in 10 of the 51 runs of the
+  European ensemble (Open-Meteo, asked every 6 hours) fall inside. `high` and `low` are then the
+  middle of the runs. They are missing when the ensemble did not answer.

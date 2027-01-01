@@ -126,6 +126,8 @@
 
   /* ---- UI glyphs: 20x20, 1.5 stroke, currentColor ---- */
   var G = {
+    moon: '<path d="M16.500 11.800A7 7 0 1 1 8.200 3.500a5.600 5.600 0 0 0 8.300 8.300Z"/>',
+    'arrow-out': '<path d="M7 13 13.500 6.500M8 6.200h5.800V12"/>',
     'chevron-right': '<path d="M7.5 4.5 13 10l-5.5 5.5"/>',
     'chevron-down': '<path d="M4.5 7.5 10 13l5.5-5.5"/>',
     alert: '<path d="M10 3.2 17.4 16H2.6L10 3.2Z"/><path d="M10 8.2v3.6"/><circle cx="10" cy="13.9" r="0.6" fill="currentColor" stroke="none"/>',

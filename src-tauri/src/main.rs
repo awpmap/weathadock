@@ -20,8 +20,6 @@ use tauri::menu::{CheckMenuItemBuilder, Menu, MenuBuilder, MenuItemBuilder, Subm
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry};
 use tauri_plugin_autostart::ManagerExt as _;
-#[cfg(not(target_os = "macos"))]
-use tauri_plugin_notification::NotificationExt as _;
 use weathadock_core::{bar, settings, weather};
 
 use net::{chrono_now_ms as now_ms, Net};
@@ -71,6 +69,8 @@ struct Shared {
     others_lock: tokio::sync::Mutex<()>,
     /// One change at a time to the record of announced alerts.
     announcing: Mutex<()>,
+    /// When rain or snow was last announced for a place (by zip).
+    rain_told: Mutex<HashMap<String, i64>>,
     /// Room for the docked taskbar strip in logical px (0 when it cannot dock), and whether the taskbar is light.
     dock: Mutex<(u32, bool)>,
     pending_section: Mutex<Option<String>>,
@@ -533,6 +533,7 @@ fn start_scheduler(app: &AppHandle) {
             tokio::time::sleep(Duration::from_secs(20)).await;
             let Some(loc) = active_location(&app) else { continue };
             present(&app);
+            notify_rain(&app);
             let st = shared(&app);
             let failed = st.failure.lock().unwrap().is_some();
             let wait = if failed {
@@ -556,17 +557,67 @@ fn start_scheduler(app: &AppHandle) {
     });
 }
 
-/// Show a notification. `id` and `zip` say which alert and place it is about.
+/// Show a notification. `id` names it, and a click opens the place `zip`: on its alerts, or on the
+/// hours ahead for one about rain.
 fn notify(app: &AppHandle, id: &str, zip: &str, title: &str, body: &str) {
     #[cfg(target_os = "macos")]
     {
         let _ = app;
         macos::notify(id, zip, title, body);
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
     {
-        let _ = (id, zip);
-        let _ = app.notification().builder().title(title).body(body).show();
+        use tauri_winrt_notification::Toast;
+        let (handle, id, zip) = (app.clone(), id.to_string(), zip.to_string());
+        let toast = Toast::new(&app.config().identifier).title(title).text1(body).on_activated(move |_| {
+            notice_clicked(&handle, &id, &zip);
+            Ok(())
+        });
+        if let Err(e) = toast.show() {
+            trace(format!("notification not shown: {e}"));
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let _ = (app, id, zip, title, body);
+}
+
+/// A click on a notification.
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+fn notice_clicked(app: &AppHandle, id: &str, zip: &str) {
+    open_place(app, Some(zip.to_string()), if id.starts_with(RAIN_ID) { "hourly" } else { "alerts" });
+}
+
+/// What the ids of the notifications about rain start with.
+const RAIN_ID: &str = "rain-";
+
+/// Whether these are the person's quiet hours.
+fn quiet(app: &AppHandle) -> bool {
+    use chrono::Timelike as _;
+    settings::quiet_at(&settings_snapshot(app), chrono::Local::now().hour())
+}
+
+/// Announce rain or snow about to start at a place being shown, if the person asked for that.
+fn notify_rain(app: &AppHandle) {
+    if !flag(app, "rainNotices") || quiet(app) {
+        return;
+    }
+    let st = shared(app);
+    let mut places = rotating(app);
+    if let Some(here) = active_location(app).filter(|l| !places.iter().any(|p| p["zip"] == l["zip"])) {
+        places.push(here);
+    }
+    for loc in places {
+        let Some(zip) = loc["zip"].as_str() else { continue };
+        let Some(state) = st.cache.lock().unwrap().get(zip).cloned() else { continue };
+        let now = now_ms();
+        if st.rain_told.lock().unwrap().get(zip).is_some_and(|at| (0..weather::RAIN_NOTICE_REST_MS).contains(&(now - at))) {
+            continue;
+        }
+        let state = weather::advance(&state, now).unwrap_or(state);
+        if let Some((title, body)) = weather::rain_notice(&state, &place_label(&loc), now) {
+            st.rain_told.lock().unwrap().insert(zip.to_string(), now);
+            notify(app, &format!("{RAIN_ID}{zip}-{now}"), zip, &title, &body);
+        }
     }
 }
 
@@ -578,7 +629,8 @@ fn notify_alerts(app: &AppHandle, loc: &Value, state: &Value) {
     let seen: Vec<Value> = setting(app, "notifiedAlerts").as_array().cloned().unwrap_or_default();
     // Three notifications at a time at most; more news waits for the next check.
     let on = flag(app, "alertNotifications");
-    let (news, record) = weather::alerts_to_announce(&alerts, &seen, if on { 3 } else { usize::MAX });
+    let warnings_only = setting(app, "alertLevel") == "warnings";
+    let (news, record) = weather::alerts_to_tell(&alerts, &seen, if on { 3 } else { usize::MAX }, warnings_only, on && quiet(app));
     if record != seen {
         store(app, |d| d["notifiedAlerts"] = json!(record));
     }
@@ -1483,7 +1535,7 @@ fn apply_settings(app: &AppHandle, patch: &Value) {
         present_bar(app);
     }
     #[cfg(target_os = "macos")]
-    if changed("alertNotifications") && flag(app, "alertNotifications") {
+    if (changed("alertNotifications") && flag(app, "alertNotifications")) || (changed("rainNotices") && flag(app, "rainNotices")) {
         macos::ask_to_notify();
     }
     if changed("glass") {
@@ -1875,6 +1927,22 @@ fn get_notices_blocked() -> bool {
     false
 }
 
+/// Open the Weather Service's radar page for the selected place in the browser. The address comes
+/// from the forecast and not from the page that asks.
+#[tauri::command]
+fn open_radar(app: AppHandle, window: WebviewWindow) {
+    let url = shared(&app).weather.lock().unwrap()["radar"].as_str().unwrap_or("https://radar.weather.gov/").to_string();
+    if window.label() == "quick" {
+        close_quick(&app);
+    }
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("/usr/bin/open").arg(&url).spawn();
+    #[cfg(windows)]
+    win32::open_in_browser(&url);
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let _ = url;
+}
+
 /// Open the system's own notification settings.
 #[tauri::command]
 fn open_notice_settings() {
@@ -1928,8 +1996,6 @@ fn main() {
         }
     }
     let builder = tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| open_detail(app, "overview")));
-    #[cfg(not(target_os = "macos"))]
-    let builder = builder.plugin(tauri_plugin_notification::init());
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut app = builder
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
@@ -1937,7 +2003,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_state, get_settings, set_settings, get_locations, lookup_zip, add_location, remove_location,
             set_active_location, complete_setup, refresh_now, open_detail_cmd, take_pending_section, window_control,
-            window_drag, move_by, drag_end, set_content_size, set_tray_icon, show_context_menu, get_bar, get_notices_blocked, open_notice_settings, get_dock, get_update_state,
+            window_drag, move_by, drag_end, set_content_size, set_tray_icon, show_context_menu, get_bar, get_notices_blocked, open_notice_settings, open_radar, get_dock, get_update_state,
             check_for_updates, install_update, quit_cmd
         ])
         .setup(|app| {
@@ -1971,6 +2037,7 @@ fn main() {
                 others: Mutex::new(HashMap::new()),
                 others_lock: tokio::sync::Mutex::new(()),
                 announcing: Mutex::new(()),
+                rain_told: Mutex::default(),
                 dock: Mutex::new((0, false)),
                 started: std::time::Instant::now(),
                 pending_section: Mutex::new(None),

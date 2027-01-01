@@ -50,7 +50,7 @@ async function phone(opts = {}) {
     if (!existsSync(f)) return route.fulfill({ status: 404, body: "" });
     return route.fulfill({ status: 200, contentType: TYPES[extname(f)] || "application/octet-stream", body: readFileSync(f) });
   });
-  await ctx.route(/^https:\/\/(api\.weather\.gov|api\.open-meteo\.com|api\.zippopotam\.us|geocoding-api\.open-meteo\.com)\//, async (route) => {
+  await ctx.route(/^https:\/\/(api\.weather\.gov|api\.open-meteo\.com|api\.zippopotam\.us|(geocoding|ensemble)-api\.open-meteo\.com)\//, async (route) => {
     const url = route.request().url();
     seen.api.push(url);
     if (opts.hold && opts.hold.some((h) => url.includes(h))) return; /* never answers: loading */

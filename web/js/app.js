@@ -324,7 +324,7 @@
     if (!ds.length) return '';
     var lo = Infinity, hi = -Infinity, cur = s.current && s.current.temp;
     var out = s.outlook || [];
-    ds.concat(out).forEach(function (d) { if (d.low != null) lo = Math.min(lo, d.low); if (d.high != null) hi = Math.max(hi, d.high); });
+    ds.forEach(function (d) { if (d.low != null) lo = Math.min(lo, d.low); if (d.high != null) hi = Math.max(hi, d.high); });
     if (cur != null) { lo = Math.min(lo, cur); hi = Math.max(hi, cur); }
     var span = Math.max(1, hi - lo);
     var open = ui.open[s.location ? s.location.zip : ''] || {};
@@ -335,23 +335,29 @@
           '<span class="range" aria-hidden="true"><i style="left:' + (((d.low - lo) / span) * 100).toFixed(1) + '%;right:' + (((hi - d.high) / span) * 100).toFixed(1) + '%;background:linear-gradient(90deg,' + tempColor(d.low) + ',' + tempColor(d.high) + ')"></i>' +
           (i === 0 && cur != null ? '<b style="left:' + (((cur - lo) / span) * 100).toFixed(1) + '%"></b>' : '') + '</span>';
         var isOpen = !!open[d.date];
-        var spoken = (i === 0 ? 'Today' : F.dateWeekday(d.date, true)) + ', ' + d.condition + ', high ' + (d.high == null ? 'not known' : F.whole(d.high)) + ', low ' + (d.low == null ? 'not known' : F.whole(d.low)) + (d.precipProb >= 20 ? ', ' + d.precipProb + ' percent chance of precipitation' : '');
+        var spoken = (i === 0 ? 'Today' : F.dateWeekday(d.date, true)) + ', ' + d.condition + ', high ' + (d.high == null ? 'not known' : F.whole(d.high)) + ', low ' + (d.low == null ? 'not known' : F.whole(d.low)) + (d.precipProb >= 20 ? ', ' + d.precipProb + ' percent chance of precipitation' : '') + (d.amount ? ', ' + d.amount.replace(/–/g, ' to ') : '');
         return '<div class="day' + (isOpen ? ' is-open' : '') + '"><button class="day-row" data-day="' + esc(d.date) + '" aria-expanded="' + isOpen + '" aria-label="' + esc(spoken) + '">' +
           '<span class="day-n">' + esc(name) + '</span>' + I.wx(d.icon, d.dayPart !== false) +
           '<span class="day-p">' + (d.precipProb != null && d.precipProb >= 20 ? d.precipProb + '%' : '') + '</span>' +
-          '<span class="day-hl"><span class="day-lo">' + F.deg(d.low) + '</span>' + bar + '<span class="day-hi">' + F.deg(d.high) + '</span></span></button>' +
+          '<span class="day-hl"><span class="day-lo">' + F.deg(d.low) + '</span>' + bar + '<span class="day-hi">' + F.deg(d.high) + '</span></span>' + (d.amount ? '<span class="day-amt" aria-hidden="true">' + esc(d.amount) + '</span>' : '') + '</button>' +
           '<div class="day-more">' +
           (d.dayText ? '<div class="day-part"><h4>' + I.wx(d.icon, true) + 'Day</h4><p>' + esc(d.dayText) + '</p></div>' : '') +
           (d.nightText ? '<div class="day-part"><h4>' + I.wx(d.nightIcon || d.icon, false) + 'Night</h4><p>' + esc(d.nightText) + '</p></div>' : '') +
           (!d.dayText && !d.nightText ? '<p>No detailed forecast text for this day yet.</p>' : '') +
           (d.sunrise || d.sunset ? '<div class="day-sun">' + (d.sunrise ? '<span>Sunrise <b>' + esc(F.time(d.sunrise, t)) + '</b></span>' : '') + (d.sunset ? '<span>Sunset <b>' + esc(F.time(d.sunset, t)) + '</b></span>' : '') + '</div>' : '') +
           '</div></div>';
-      }).join('') + '</div>' + (out.length ? '<h3 class="far-h">Days 8 to 14: a rough guide</h3><p class="far-p">Forecasts this far ahead are right only about half the time, and these days will change. They come from Open-Meteo\u2019s computer models.</p><div class="days is-far">' +
+      }).join('') + '</div>' + (out.length ? '<h3 class="far-h">Days 8 to 14: a rough guide</h3><p class="far-p">Forecasts this far ahead are right only about half the time, and these days will change. They come from Open-Meteo\u2019s computer models.' + (out.some(function (d) { return d.highRange; }) ? ' The low and the high are given as ranges: 8 in 10 of the European model\u2019s runs fall inside them.' : '') + '</p><div class="days is-far">' +
       out.map(function (d) {
-        return '<div class="day"><div class="day-row" role="img" aria-label="' + esc(F.dateWeekday(d.date, true) + ' ' + F.dateLabel(d.date) + ', ' + d.condition + ', high ' + F.whole(d.high) + ', low ' + F.whole(d.low)) + '"><span class="day-n">' + esc(F.dateWeekday(d.date)) + ' ' + esc(d.date.slice(8).replace(/^0/, '')) + '</span>' + I.wx(d.icon, true) +
-          '<span class="day-p">' + (d.precipProb >= 20 ? d.precipProb + '%' : '') + '</span><span class="day-hl"><span class="day-lo">' + F.deg(d.low) + '</span><span class="range" aria-hidden="true"><i style="left:' + (((d.low - lo) / span) * 100).toFixed(1) + '%;right:' + (((hi - d.high) / span) * 100).toFixed(1) + '%;background:linear-gradient(90deg,' + tempColor(d.low) + ',' + tempColor(d.high) + ')"></i></span><span class="day-hi">' + F.deg(d.high) + '</span></span></div></div>';
+        return '<div class="day"><div class="day-row" role="img" aria-label="' + esc(F.dateWeekday(d.date, true) + ' ' + F.dateLabel(d.date) + ', ' + d.condition + ', high ' + said(d.high, d.highRange) + ', low ' + said(d.low, d.lowRange)) + '"><span class="day-n">' + esc(F.dateWeekday(d.date)) + ' ' + esc(d.date.slice(8).replace(/^0/, '')) + '</span>' + I.wx(d.icon, true) +
+          '<span class="day-p">' + (d.precipProb >= 20 ? d.precipProb + '%' : '') + '</span><span class="day-hl"><span class="day-lo">' + spanOf(d.low, d.lowRange) + '</span><span class="day-hi">' + spanOf(d.high, d.highRange) + '</span></span></div></div>';
       }).join('') + '</div>' : '') + '</section>';
   }
+
+  /* a day far ahead: the range most runs fall in, where it is known */
+  function wide(r) { return r && r[0] !== r[1]; }
+  function spanOf(v, r) { return wide(r) ? r[0] + '–' + F.deg(r[1]) : F.deg(v); }
+  function said(v, r) { return wide(r) ? r[0] + ' to ' + r[1] : F.whole(v); }
+  function radarLink(s) { return '<p class="radar"><a href="' + esc(s.radar || 'https://radar.weather.gov/') + '" target="_blank" rel="noopener">' + I.gl('umbrella') + 'Live radar on weather.gov' + I.gl('arrow-out') + '</a></p>'; }
 
   var STOPS = [[0, [150, 170, 255]], [25, [116, 176, 255]], [42, [92, 205, 240]], [56, [108, 224, 186]], [68, [246, 219, 96]], [80, [255, 176, 72]], [95, [255, 110, 78]]];
   function tempColor(v) {
@@ -480,7 +486,7 @@
         : '<div class="empty">' + I.gl('check-circle') + '<h2>No active alerts</h2><p>The National Weather Service has no watches, warnings or advisories in effect for ' + where + '.</p></div>';
     } else {
       html = '<p class="sub">' + al.length + ' official ' + (al.length === 1 ? 'alert' : 'alerts') + ' in effect for ' + where + ', most pressing first.' +
-        (unchecked ? (s.alertsAt ? ' Last checked ' + esc(F.when(s.alertsAt, t, now)) + ', so newer alerts may be missing.' : ' The list couldn’t be checked again, so newer alerts may be missing.') : '') + '</p>';
+        (unchecked ? (s.alertsAt ? ' Last checked ' + esc(F.when(s.alertsAt, t, now)) + ', so newer alerts may be missing.' : ' The list couldn’t be checked again, so newer alerts may be missing.') : '') + '</p>' + radarLink(s);
       html += al.map(function (a) {
         var sv = F.sev(a);
         return '<article class="card al-card" style="--sev:var(--sev-' + sv + ')">' +
@@ -492,7 +498,8 @@
           (a.certainty ? '<span class="chip">Certainty <b>' + esc(a.certainty) + '</b></span>' : '') + '</div>' +
           (a.headline && a.headline.trim().toLowerCase() !== String(a.event || '').trim().toLowerCase() ? '<p class="al-headline">' + esc(a.headline) + '</p>' : '') +
           (a.instruction ? '<div class="al-do"><h4>What to do</h4><p>' + esc(a.instruction) + '</p></div>' : '') +
-          (a.description ? '<div class="al-text">' + esc(a.description) + '</div>' : '') +
+          (a.parts && a.parts.length ? '<div class="al-text">' + a.parts.map(function (p) { return (p.title ? '<h4>' + esc(p.title) + '</h4>' : '') + p.lines.map(function (l) { return '<p>' + esc(l) + '</p>'; }).join(''); }).join('') + '</div>'
+            : a.description ? '<div class="al-text is-raw">' + esc(a.description) + '</div>' : '') +
           '<div class="al-foot">' + (a.areaDesc ? '<b>Area</b> ' + esc(a.areaDesc) + '<br>' : '') + (a.sender ? '<b>Issued by</b> ' + esc(a.sender) : '') + '</div></article>';
       }).join('');
     }
@@ -507,7 +514,7 @@
     $('sheet-hourly-title').textContent = hs.length ? 'Next ' + hs.length + ' hours' : 'Hourly';
     if (!hs.length) { $('hourly-body').innerHTML = '<div class="empty">' + I.gl('clock') + '<h2>No hourly forecast</h2><p>Hourly data isn’t available right now.</p></div>'; return; }
     if (ui.hourSel >= hs.length) ui.hourSel = 0;
-    var html = '<div class="readout" id="readout" aria-live="polite"></div><div class="card pad"><div class="chart" id="chart" role="slider" tabindex="0" aria-label="Hour" aria-valuemin="0" aria-valuemax="' + (hs.length - 1) + '"></div></div>' +
+    var html = '<div class="readout" id="readout" aria-live="polite"></div><div class="card pad"><div class="chart" id="chart" role="slider" tabindex="0" aria-label="Hour" aria-valuemin="0" aria-valuemax="' + (hs.length - 1) + '"></div></div>' + radarLink(s) +
       '<p class="sub">' + esc((s.nextPrecip && s.nextPrecip.headline) || '') + '</p><div class="card hlist" id="hlist">';
     var last = '';
     hs.forEach(function (h, i) {

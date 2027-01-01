@@ -65,6 +65,20 @@ test("one retry after 800 ms on a server error, none on 404", async () => {
   assert.equal(t.w.log.filter((u) => u.includes("/points/")).length, 2);
 });
 
+test("the spread of days 8 to 14 is asked for a few times a day, and is never missed", async () => {
+  const { net, clock, w } = setup(both);
+  const asked = () => w.log.filter((u) => u.includes("ensemble-api")).length;
+  const a = await settle(net.fetchWeather(loc, null), clock);
+  assert.ok(a.outlook.length > 0 && a.outlook.every((d) => d.highRange[0] < d.high && d.high < d.highRange[1]), JSON.stringify(a.outlook[0]));
+  assert.equal(a.radar, "https://radar.weather.gov/station/KLOT/standard");
+  const b = await settle(net.fetchWeather(loc, a), clock);
+  assert.equal(asked(), 1);
+  assert.deepEqual(b.outlook, a.outlook);
+  const down = setup(both, { fail: { "ensemble-api": "network" } });
+  const c = await settle(down.net.fetchWeather(loc, null), down.clock);
+  assert.ok(c.outlook.length > 0 && c.outlook.every((d) => !d.highRange) && c.sources.openMeteo);
+});
+
 test("alerts that couldn't be fetched are never 'no alerts'", async () => {
   const { net, clock } = setup(both, { fail: { "/alerts/active": 500 } });
   const st = await settle(net.fetchWeather(loc, null), clock);

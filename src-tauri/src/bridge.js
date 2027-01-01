@@ -44,6 +44,8 @@
     /* Mac only: whether macOS blocks the notifications, and its page to allow them */
     getNoticesBlocked: function () { return invoke('get_notices_blocked'); },
     onNoticesBlocked: on('sky:noticesBlocked'),
+    /* the Weather Service's radar page for the selected place, in the browser */
+    openRadar: function () { call('open_radar'); },
     openNoticeSettings: function () { call('open_notice_settings'); },
     getDock: function () { return invoke('get_dock'); },
     onDock: on('sky:dock'),

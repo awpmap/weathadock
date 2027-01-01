@@ -531,12 +531,12 @@ define_class!(
             done.call((UNNotificationPresentationOptions::Banner | UNNotificationPresentationOptions::List | UNNotificationPresentationOptions::Sound,));
         }
 
-        /// A click opens the alerts of the place the notification was about.
+        /// A click opens the place the notification was about.
         #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
         fn clicked(&self, _: &UNUserNotificationCenter, response: &UNNotificationResponse, done: &block2::DynBlock<dyn Fn()>) {
             if let Some(app) = APP.get() {
-                let zip = response.notification().request().content().threadIdentifier().to_string();
-                crate::open_place(app, Some(zip), "alerts");
+                let request = response.notification().request();
+                crate::notice_clicked(app, &request.identifier().to_string(), &request.content().threadIdentifier().to_string());
             }
             done.call(());
         }

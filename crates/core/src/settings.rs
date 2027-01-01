@@ -3,7 +3,8 @@
 
 use serde_json::{json, Map, Value};
 
-const PUBLIC_KEYS: [&str; 17] = [
+const PUBLIC_KEYS: [&str; 20] = [
+    "alertLevel", "quietHours", "rainNotices",
     "rotate",
     "glass", "layout", "widget", "widgetSet", "lockPosition", "snapToEdges", "widgetOnTop", "widgetOpacity",
     "coveredMode", "placement", "taskbar", "showWidget", "launchAtLogin", "alertNotifications", "refreshMinutes", "zip",
@@ -39,8 +40,37 @@ pub fn defaults() -> Value {
         "coveredMode": "tray",      // while apps cover the widget: tray temperature | taskbar pill
         "showWidget": true, "lockPosition": false, "snapToEdges": true, "widgetOnTop": false, "widgetOpacity": 100,
         "launchAtLogin": true, "alertNotifications": true, "refreshMinutes": 10,
+        "alertLevel": "all",        // which alerts are announced: all | warnings
+        "quietHours": quiet_defaults(), // when only warnings are announced, by the computer's clock
+        "rainNotices": false,       // announce rain or snow about a quarter of an hour ahead
         "widgetPos": null, "pillPos": null, "detailBounds": null, "notifiedAlerts": [],
     })
+}
+
+fn quiet_defaults() -> Value {
+    json!({ "on": false, "from": 22, "to": 7 })
+}
+
+fn sanitize_quiet(input: &Value, base: &Value) -> Value {
+    let mut out = quiet_defaults();
+    for from in [base, input] {
+        if let Some(on) = from["on"].as_bool() {
+            out["on"] = json!(on);
+        }
+        for key in ["from", "to"] {
+            if let Some(hour) = from[key].as_u64().filter(|h| *h < 24) {
+                out[key] = json!(hour);
+            }
+        }
+    }
+    out
+}
+
+/// Whether the quiet hours are on at `hour` (0 to 23, by the computer's clock).
+pub fn quiet_at(data: &Value, hour: u32) -> bool {
+    let q = sanitize_quiet(&data["quietHours"], &Value::Null);
+    let (from, to, hour) = (q["from"].as_u64(), q["to"].as_u64(), Some(hour as u64));
+    q["on"] == true && if from <= to { from <= hour && hour < to } else { hour >= from || hour < to }
 }
 
 fn one_of(v: &Value, allowed: &[Value]) -> Option<Value> {
@@ -109,7 +139,8 @@ pub fn sanitize_patch(patch: &Value, current: &Value) -> Map<String, Value> {
     pick("coveredMode", &[json!("taskbar"), json!("tray")]);
     pick("placement", &[json!("desktop"), json!("taskbar")]);
     pick("refreshMinutes", &[json!(5), json!(10), json!(15), json!(30)]);
-    for key in ["showWidget", "launchAtLogin", "alertNotifications", "lockPosition", "snapToEdges", "widgetOnTop"] {
+    pick("alertLevel", &[json!("all"), json!("warnings")]);
+    for key in ["showWidget", "launchAtLogin", "alertNotifications", "rainNotices", "lockPosition", "snapToEdges", "widgetOnTop"] {
         if let Some(b) = patch[key].as_bool() {
             out.insert(key.to_string(), json!(b));
         }
@@ -126,6 +157,9 @@ pub fn sanitize_patch(patch: &Value, current: &Value) -> Map<String, Value> {
         // Only places that are in the list, each once, in the order of the list.
         let known = current["locations"].as_array().into_iter().flatten().map(|l| &l["zip"]);
         out.insert("rotate".into(), json!(known.filter(|zip| list.contains(zip)).collect::<Vec<_>>()));
+    }
+    if patch["quietHours"].is_object() {
+        out.insert("quietHours".into(), sanitize_quiet(&patch["quietHours"], &current["quietHours"]));
     }
     if patch["taskbar"].is_object() {
         out.insert("taskbar".into(), sanitize_taskbar(&patch["taskbar"], &current["taskbar"]));
@@ -200,7 +234,7 @@ fn load_on(mac: bool, stored: Option<Value>) -> Value {
     let clean = sanitize_patch(&data.clone(), &data);
     let fallback = defaults();
     for key in ["glass", "coveredMode", "placement", "refreshMinutes", "showWidget", "launchAtLogin", "alertNotifications",
-        "lockPosition", "snapToEdges", "widgetOnTop", "widgetOpacity", "layout", "rotate"] {
+        "alertLevel", "quietHours", "rainNotices", "lockPosition", "snapToEdges", "widgetOnTop", "widgetOpacity", "layout", "rotate"] {
         data[key] = clean.get(key).cloned().unwrap_or_else(|| fallback[key].clone());
     }
     if !data["notifiedAlerts"].is_array() {
@@ -335,5 +369,17 @@ mod tests {
         mac["taskbar"]["hint"] = json!(false);
         assert_eq!(load_on(true, Some(mac))["taskbar"]["hint"], false, "the choice made afterwards stays");
         assert_eq!(load_on(false, Some(off))["taskbar"]["hint"], false);
+    }
+
+    #[test]
+    fn quiet_hours_cross_midnight() {
+        let q = |from: u32, to: u32| json!({ "quietHours": { "on": true, "from": from, "to": to } });
+        let hours = |d: &Value| (0..24).filter(|h| quiet_at(d, *h)).collect::<Vec<u32>>();
+        assert_eq!(hours(&q(22, 7)), [0, 1, 2, 3, 4, 5, 6, 22, 23]);
+        assert_eq!(hours(&q(1, 4)), [1, 2, 3]);
+        assert!(hours(&q(5, 5)).is_empty() && hours(&defaults()).is_empty() && hours(&json!({})).is_empty());
+        let d = load(Some(json!({ "quietHours": { "on": true, "from": 99 }, "alertLevel": "none", "rainNotices": true })));
+        assert_eq!((&d["quietHours"], &d["alertLevel"], &d["rainNotices"]), (&json!({ "on": true, "from": 22, "to": 7 }), &json!("all"), &json!(true)));
+        assert_eq!(sanitize_patch(&json!({ "quietHours": { "to": 6 } }), &d)["quietHours"], json!({ "on": true, "from": 22, "to": 6 }));
     }
 }

@@ -82,6 +82,9 @@ body { background: var(--glass-detail); }
 .card-h a, .link { color: var(--accent); font-weight: 600; font-size: 12px; display: inline-flex; align-items: center; gap: 2px; cursor: pointer; border-radius: 4px; }
 .link:hover { color: #a9d7ff; }
 .link .gl { font-size: 12px; }
+.card-links { display: inline-flex; gap: 14px; }
+.card-links .link .gl { margin-right: 0; }
+.page-sub .link { vertical-align: baseline; }
 button.card { display: block; width: 100%; text-align: left; transition: background 0.15s var(--ease); }
 button.card:hover, .card.is-link:hover { background: var(--fill-2); }
 
@@ -207,6 +210,7 @@ button.card:hover, .card.is-link:hover { background: var(--fill-2); }
 .dy-n small { font-size: 11.5px; color: var(--t3); }
 .dy-row .wx { font-size: 32px; }
 .dy-c { color: var(--t2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dy-c small { display: block; margin-top: 1px; font-size: 11.5px; font-weight: 600; color: #9bd3ff; overflow: hidden; text-overflow: ellipsis; }
 .dy-p { font-size: 12px; font-weight: 600; color: #9bd3ff; display: inline-flex; align-items: center; gap: 4px; }
 .dy-p .gl { font-size: 13px; }
 .dy-lo { text-align: right; color: var(--t2); }
@@ -215,7 +219,9 @@ button.card:hover, .card.is-link:hover { background: var(--fill-2); }
 /* the second week steps back: a guide, not a promise */
 .dy-far { margin: 26px 0 2px; font-size: 16px; font-weight: 650; }
 .dy.is-far { background: none; }
-.dy.is-far .dy-row { height: 46px; cursor: default; }
+.dy.is-far .dy-row { height: 46px; cursor: default; grid-template-columns: 96px 40px minmax(80px, 1fr) 60px 62px minmax(110px, 1.3fr) 62px 4px; }
+.dy.is-far :is(.dy-lo, .dy-hi) { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.range em { position: absolute; top: 0; bottom: 0; border-radius: 3px; background: rgba(255, 255, 255, 0.2); }
 .dy.is-far .dy-row:hover { background: none; }
 .dy.is-far :is(.wx, .range) { opacity: 0.6; }
 .dy.is-far :is(.dy-n b, .dy-hi) { font-weight: 500; color: var(--t2); }
@@ -251,7 +257,10 @@ button.card:hover, .card.is-link:hover { background: var(--fill-2); }
 .chip.is-sev { background: color-mix(in srgb, var(--sev) 22%, transparent); color: var(--t1); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sev) 50%, transparent); }
 .chip.is-sev::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--sev); }
 .al-headline { font-size: 14px; font-weight: 600; margin-top: 14px; line-height: 1.45; user-select: text; cursor: text; }
-.al-body { margin-top: 10px; font-size: 13px; line-height: 1.6; color: var(--t2); white-space: pre-wrap; user-select: text; cursor: text; }
+.al-body { margin-top: 12px; font-size: 13px; line-height: 1.55; color: var(--t2); user-select: text; cursor: text; }
+.al-body.is-raw { white-space: pre-wrap; }
+.al-body h3 { margin-top: 12px; font-size: 12px; font-weight: 650; color: var(--t1); }
+.al-body p + p { margin-top: 6px; }
 .al-do { margin-top: 14px; padding: 12px 14px 13px; border-radius: 11px; background: rgba(0, 0, 0, 0.22); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sev) 30%, transparent); }
 .al-do h3 { font-size: 12px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--sev); margin-bottom: 5px; }
 .al-do p { font-size: 13.5px; line-height: 1.55; color: var(--t1); white-space: pre-wrap; user-select: text; cursor: text; }
@@ -336,4 +345,8 @@ button.card:hover, .card.is-link:hover { background: var(--fill-2); }
 
 .set-compact .set-row { min-height: 52px; padding-top: 7px; padding-bottom: 7px; }
 .set-row[hidden] { display: none; }
+.quiet-times { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--t2); }
+.quiet-times[hidden] { display: none; }
+.quiet-times .field { height: 32px; padding: 0 8px; cursor: pointer; font: inherit; font-size: 13px; color: var(--t1); color-scheme: dark; }
+.quiet-times option { background: #1c2334; color: #fff; }
 [data-desktop-only][hidden], [data-taskbar-only][hidden] { display: none; }

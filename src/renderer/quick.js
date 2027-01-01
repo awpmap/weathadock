@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   var U = window.SkyUI, I = window.SkyIcons, W = window.WDWidget;
-  var root = document.getElementById('root'), box = document.getElementById('quick'), gaps = document.getElementById('gaps'), open = document.getElementById('open');
+  var root = document.getElementById('root'), box = document.getElementById('quick'), gaps = document.getElementById('gaps'), open = document.getElementById('open'), radar = document.getElementById('radar');
   var state = null, places = { locations: [], activeZip: null }, refreshing = false;
   var CONFIG = W.normalize({ orientation: 'vertical', size: 'medium', align: 'left', ink: 'light', hours: 6, days: 7,
     show: { location: true, updated: true, refresh: true, icon: true, temp: true, condition: true, highLow: true, feelsLike: true, incoming: true, timeline: true, hourly: true, daily: true, alerts: true, wind: false, humidity: false, uv: false, sun: false } });
@@ -16,6 +16,8 @@
     gaps.hidden = !note;
     gaps.innerHTML = note ? I.gl('info') + '<span>' + U.esc(note) + '</span>' : '';
     open.innerHTML = ((state.outlook || []).length ? '14-day forecast and more' : 'Open WeathaDock') + I.gl('chevron-right');
+    radar.hidden = !state.current;
+    radar.innerHTML = 'Radar' + I.gl('arrow-out');
     report();
   }
   function report() {
@@ -40,6 +42,7 @@
     window.sky.openDetail(part ? part.dataset.open : 'overview');
   });
   open.addEventListener('click', function () { window.sky.openDetail(state && state.current ? 'daily' : 'overview'); });
+  radar.addEventListener('click', function () { window.sky.openRadar(); });
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape') window.sky.windowControl('close');
     else if (e.key === 'Enter' && document.activeElement === document.body) window.sky.openDetail('overview');

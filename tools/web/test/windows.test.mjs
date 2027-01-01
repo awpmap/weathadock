@@ -144,3 +144,42 @@ test("days 8 to 14 stand apart as a rough guide, and the week comes first on the
   assert.match(await text(page, "#sec-overview .card"), /^This week\s+14-day forecast/);
   await done(page);
 });
+
+test("days 8 to 14 give a range where the ensemble is known, and a day says how much will fall", async () => {
+  const page = await open("detail.html?scenario=snow-night&section=daily");
+  await page.locator(".dy.is-far").waitFor();
+  assert.match(await text(page, ".dy.is-far .dy-hi"), /^-?\d+–-?\d+°$/);
+  assert.equal(await text(page, ".dy .dy-c small"), "Snow 3–6 in");
+  await page.goto("http://app.test/detail.html?scenario=snow-night&section=daily&spread=0");
+  await page.locator(".dy.is-far").waitFor();
+  assert.match(await text(page, ".dy.is-far .dy-hi"), /^-?\d+°$/);
+  await done(page);
+});
+
+test("an alert reads under headings, and the radar is one click away", async () => {
+  const page = await open("detail.html?scenario=severe-alert&section=alerts");
+  await page.locator(".al-body h3").first().waitFor();
+  assert.deepEqual(await page.locator(".al").first().locator(".al-body h3").allInnerTexts(), ["Hazard", "Source", "Impact"]);
+  await page.locator("#sec-alerts [data-radar]").click();
+  await page.goto("http://app.test/quick.html?scenario=rain-soon");
+  await page.locator("#radar").click();
+  assert.equal(await page.evaluate(() => window.__radar), 1);
+  await done(page);
+});
+
+test("the notification choices", async () => {
+  const page = await open("detail.html?scenario=clear-day&section=settings");
+  const saved = () => page.evaluate(() => window.sky.getSettings());
+  await page.locator('[data-seg=alertLevel] [data-val=warnings]').click();
+  await page.locator("[data-set=rainNotices]").click();
+  assert.ok(await page.locator("#quiet-from").isHidden());
+  await page.locator("#quiet-on").click();
+  await page.locator("#quiet-from").selectOption("23");
+  const s = await saved();
+  assert.deepEqual([s.alertLevel, s.rainNotices, s.quietHours], ["warnings", true, { on: true, from: 23, to: 7 }]);
+  await page.locator("[data-set=alertNotifications]").click();
+  assert.ok(await page.locator("#alert-level").isHidden() && await page.locator("#quiet-row").isVisible());
+  await page.locator("[data-set=rainNotices]").click();
+  assert.ok(await page.locator("#quiet-row").isHidden());
+  await done(page);
+});

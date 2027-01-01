@@ -55,7 +55,8 @@
         var p = (j && j.properties) || {};
         if (typeof p.forecast !== 'string' || typeof p.forecastHourly !== 'string') throw new Error('no grid');
         var entry = { forecast: p.forecast, hourly: p.forecastHourly, timeZone: typeof p.timeZone === 'string' ? p.timeZone : null,
-          stations: typeof p.observationStations === 'string' ? p.observationStations : null, at: io.now() };
+          stations: typeof p.observationStations === 'string' ? p.observationStations : null,
+          radar: typeof p.radarStation === 'string' ? p.radarStation : null, at: io.now() };
         mem.points[zip] = entry; keep();
         return entry;
       });
@@ -69,7 +70,7 @@
             if (elevation == null && typeof v === 'number') elevation = v;
           });
           var periods = function (r) { return (r.ok && r.v && r.v.properties && Array.isArray(r.v.properties.periods)) ? r.v.properties.periods : []; };
-          return { timeZone: pt.timeZone, daily: periods(rs[0]), hourly: periods(rs[1]), alerts: null, elevation: elevation };
+          return { timeZone: pt.timeZone, daily: periods(rs[0]), hourly: periods(rs[1]), alerts: null, elevation: elevation, radar: pt.radar };
         });
       }, function () { return null; });
     }
@@ -137,8 +138,11 @@
     /* Everything for a place -> the state (rejects with a message when neither source answered).
        `previous` is the state built last time for this place. */
     function fetchWeather(loc, previous) {
-      var omUrl = core('open_meteo_url', { lat: loc.lat, lon: loc.lon });
-      return Promise.all([fetchNws(loc), soft(getJson(omUrl, 'application/json', 1))]).then(function (r) {
+      var omUrl = core('open_meteo_url', { lat: loc.lat, lon: loc.lon }), old = previous || {};
+      /* how far the ensemble's runs spread in days 8 to 14: an extra, asked a few times a day and never waited for long */
+      var spread = !core('spread_due', { previous: old, now: io.now() }) ? Promise.resolve(null)
+        : within(6000, getJson(core('ensemble_url', { lat: loc.lat, lon: loc.lon }), 'application/json', 0).then(function (b) { return core('read_spread', { body: b, now: io.now() }); }));
+      return Promise.all([fetchNws(loc), soft(getJson(omUrl, 'application/json', 1)), spread]).then(function (r) {
         var nws = r[0], om = r[1].ok ? r[1].v : null;
         var reading = Promise.resolve(null);
         if (nws || om) {
@@ -150,7 +154,7 @@
         return reading.then(function (rd) {
           var st = core('build_state', { loc: loc, nws: nws, om: om, reading: rd, now: io.now(), previous: previous || null });
           if (!st) throw new Error(FAILED);
-          return st;
+          return core('with_spread', { state: st, spread: r[2] || old.spread || null, now: io.now() });
         });
       });
     }

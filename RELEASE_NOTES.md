@@ -1,3 +1,15 @@
+## WeathaDock 1.1.37
+
+**Choose your notifications.** In Settings, under General: get every alert or warnings only, and set quiet hours that only warnings break through. You can also be told about 15 minutes before rain or snow starts (off until you turn it on). On Windows, a click on a notification now opens what it is about.
+
+**Radar.** One click opens the National Weather Service's live radar for your area in your browser.
+
+**How much, day by day.** The daily page shows the snow and rain the forecasters expect, such as "Snow 3–6 in".
+
+**An honest second week.** Days 8 to 14 now give a range of temperatures, from 51 runs of the European model.
+
+**Alerts are easier to read.** Their text is set under headings such as What, Where and Impacts.
+
 ## WeathaDock 1.1.36
 
 **A quick look.** Click the weather on the taskbar or in the menu bar and a small panel opens beside it, with any alert, rain timing, the next hours and the 7 days. Click anywhere else, or press Escape, and it is gone. Anything in the panel opens the full window, and so does a click on an alert on the taskbar.

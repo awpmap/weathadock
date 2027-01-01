@@ -19,6 +19,8 @@ pub struct NwsData {
     pub alerts: Option<Vec<Value>>,
     /// How high the forecast's grid square lies, in metres.
     pub elevation: Option<f64>,
+    /// The radar that covers the place ("KLOT").
+    pub radar: Option<String>,
 }
 
 // ---------------------------------------------------------------- helpers
@@ -279,6 +281,20 @@ pub fn open_meteo_url(lat: f64, lon: f64) -> String {
 &daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,precipitation_probability_max\
 &temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&timezone=auto&timeformat=unixtime&forecast_days=15&forecast_hours=72&forecast_minutely_15=52&past_minutely_15=0"
     )
+}
+
+/// The 51 runs of the European ensemble, two weeks ahead: how far they spread says how sure a
+/// forecast that far out can be.
+pub fn ensemble_url(lat: f64, lon: f64) -> String {
+    format!(
+        "https://ensemble-api.open-meteo.com/v1/ensemble?latitude={lat}&longitude={lon}&models=ecmwf_ifs025\
+&daily=temperature_2m_max,temperature_2m_min&temperature_unit=fahrenheit&timezone=auto&timeformat=unixtime&forecast_days=15"
+    )
+}
+
+/// The Weather Service's page for a radar.
+pub fn radar_page(station: &str) -> Option<String> {
+    (station.len() == 4 && station.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())).then(|| format!("https://radar.weather.gov/station/{station}/standard"))
 }
 
 /// Parse a zippopotam.us response into a place.
@@ -738,6 +754,10 @@ fn build_daily(nws: Option<&NwsData>, om: Option<&Value>, now: i64, offset: i32,
     }
     days.retain(|d| !d["high"].is_null() || !d["low"].is_null());
     for d in &mut days {
+        let amount = day_amount(&[d["dayText"].as_str().unwrap_or(""), d["nightText"].as_str().unwrap_or("")]);
+        d["amount"] = json!(amount);
+    }
+    for d in &mut days {
         if d["icon"].is_null() {
             d["icon"] = json!("cloudy");
         }
@@ -767,6 +787,50 @@ fn build_outlook(om: Option<&Value>, now: i64, offset: i32) -> Vec<Value> {
             "precipProb": opt(num(&at(o, "precipitation_probability_max", i))) }))
     };
     o["time"].as_array().into_iter().flatten().enumerate().filter_map(row).collect()
+}
+
+/// The spread of the ensemble's runs is worked out a few times a day at the source, and is asked
+/// for no more often than this.
+const SPREAD_EVERY_MS: i64 = 6 * HOUR_MS;
+const SPREAD_KEPT_MS: i64 = 36 * HOUR_MS;
+
+/// Whether it is time to ask for the ensemble again; `previous` is the state built last time.
+pub fn spread_due(previous: &Value, now: i64) -> bool {
+    time_of(&previous["spread"], "at").map_or(true, |at| !(0..SPREAD_EVERY_MS).contains(&(now - at)))
+}
+
+/// What the ensemble says about each day: `{ at, days: [{ date, high: [low end, middle, high end], low: [...] }] }`.
+/// Eight runs in ten lie between the two ends.
+pub fn read_spread(body: &Value, now: i64) -> Option<Value> {
+    let daily = body["daily"].as_object()?;
+    let runs = |name: &str, i: usize| {
+        let mut all: Vec<f64> = daily.iter().filter(|(k, _)| k.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with("_member"))).filter_map(|(_, v)| num(v.get(i)?)).collect();
+        all.sort_by(f64::total_cmp);
+        let part = |p: f64| all[((all.len() - 1) as f64 * p).round() as usize].round() as i64;
+        (all.len() >= 20).then(|| json!([part(0.1), part(0.5), part(0.9)]))
+    };
+    let days: Vec<Value> = (daily.get("time")?.as_array()?.iter().enumerate())
+        .filter_map(|(i, t)| Some(json!({ "date": local_date(stamp_ms(t, now)?, om_offset(Some(body))), "high": runs("temperature_2m_max", i)?, "low": runs("temperature_2m_min", i)? })))
+        .collect();
+    (!days.is_empty()).then(|| json!({ "at": iso(now), "days": days }))
+}
+
+/// `state` with the ensemble's spread put into days 8 to 14: the middle of the runs as the high and
+/// the low, and the range that most of them fall in.
+pub fn with_spread(state: &Value, spread: &Value, now: i64) -> Value {
+    let mut next = state.clone();
+    if !time_of(spread, "at").is_some_and(|at| now - at < SPREAD_KEPT_MS) {
+        return next;
+    }
+    for d in next["outlook"].as_array_mut().into_iter().flatten() {
+        let Some(s) = spread["days"].as_array().into_iter().flatten().find(|s| s["date"] == d["date"]) else { continue };
+        for (key, range) in [("high", "highRange"), ("low", "lowRange")] {
+            d[key] = s[key][1].clone();
+            d[range] = json!([s[key][0], s[key][2]]);
+        }
+    }
+    next["spread"] = spread.clone();
+    next
 }
 
 /// How long after the last successful check the alerts shown still count as checked.
@@ -802,6 +866,7 @@ fn build_alerts(features: &[Value], now: i64) -> Vec<Value> {
                 "topic": alert_topic(&event, p["parameters"]["NWSheadline"][0].as_str().unwrap_or(""), &text(p, "description")),
                 "amount": alert_amount(&text(p, "description")),
                 "description": text(p, "description"),
+                "parts": alert_parts(&text(p, "description")),
                 "instruction": text(p, "instruction"),
                 "onset": p["onset"].as_str().or(p["effective"].as_str()),
                 "ends": p["ends"].as_str(),
@@ -827,15 +892,19 @@ fn build_alerts(features: &[Value], now: i64) -> Vec<Value> {
 pub(crate) fn alert_step(alert: &Value, now: i64) -> u8 {
     let event = alert["event"].as_str().unwrap_or("").to_lowercase();
     let started = time_of(alert, "onset").map_or(true, |t| t <= now + 10 * 60_000);
-    let serious = rank(&alert["severity"], &SEVERITY) <= 1;
-    let warning = event.contains("warning") || event.contains("emergency") || (serious && alert["urgency"] == "Immediate");
-    match (warning, started) {
+    match (is_warning(alert), started) {
         (true, true) => 0,
         (true, false) => 2,
         (false, true) if event == "tornado watch" || event == "severe thunderstorm watch" => 1,
         (false, true) if !event.contains("watch") && !event.contains("outlook") && rank(&alert["severity"], &SEVERITY) <= 2 => 3,
         _ => 4,
     }
+}
+
+/// Whether an alert means "act", and not "be ready" or "be careful".
+fn is_warning(alert: &Value) -> bool {
+    let event = alert["event"].as_str().unwrap_or("").to_lowercase();
+    event.contains("warning") || event.contains("emergency") || (rank(&alert["severity"], &SEVERITY) <= 1 && alert["urgency"] == "Immediate")
 }
 
 /// What asks for action first; among equals the most severe, then the most urgent.
@@ -986,6 +1055,104 @@ pub fn alert_amount(description: &str) -> String {
         }
     }
     found.iter().enumerate().map(|(i, (k, a))| if i == 0 { format!("{k} {a}") } else { format!("{} {a}", k.to_lowercase()) }).collect::<Vec<_>>().join(" · ")
+}
+
+/// An alert's text in parts that can be read at a glance: `[{ title, lines }]`. The Weather Service
+/// writes "* WHAT...Snow expected." and breaks its lines at 69 characters; here "What" becomes a
+/// title and the lines run on.
+fn alert_parts(description: &str) -> Vec<Value> {
+    let mut parts: Vec<(String, Vec<String>)> = Vec::new();
+    let mut fresh = true; // the next words start a line of their own
+    let mut list = false; // "PRIMARY THREATS INCLUDE..." is followed by one thing a line
+    for raw in description.lines() {
+        let raw = raw.trim();
+        if raw.is_empty() {
+            fresh = true;
+            continue;
+        }
+        let (bullet, text) = match raw.strip_prefix("* ").or(raw.strip_prefix("- ")) {
+            Some(rest) => (true, rest.trim_start()),
+            None => (false, raw),
+        };
+        let starts = fresh || bullet || list;
+        let titled = text.split_once("...").filter(|(t, _)| {
+            (2..=40).contains(&t.len()) && t.bytes().any(|b| b.is_ascii_uppercase()) && t.bytes().all(|b| b.is_ascii_uppercase() || matches!(b, b' ' | b'/' | b'&'))
+        });
+        let (text, starts) = match titled {
+            Some((title, rest)) => {
+                parts.push((title[..1].to_string() + &title[1..].to_lowercase(), Vec::new()));
+                list = title.ends_with("INCLUDE");
+                (rest, true)
+            }
+            None => (text, starts),
+        };
+        let text = text.trim_matches('.').trim_start().to_string() + if text.ends_with('.') && !text.ends_with("...") { "." } else { "" };
+        if text.trim_matches('.').is_empty() {
+            continue;
+        }
+        if parts.is_empty() {
+            parts.push((String::new(), Vec::new()));
+        }
+        let lines = &mut parts.last_mut().unwrap().1;
+        match lines.last_mut().filter(|_| !starts) {
+            Some(line) => {
+                line.push(' ');
+                line.push_str(&text);
+            }
+            None => lines.push(text),
+        }
+        fresh = false;
+    }
+    parts.iter().filter(|(_, lines)| !lines.is_empty()).map(|(title, lines)| json!({ "title": title, "lines": lines })).collect()
+}
+
+/// A figure in inches, with the fractions forecasters use.
+fn inches(v: f64) -> String {
+    match v {
+        x if x == 0.25 => "¼".to_string(),
+        x if x == 0.5 => "½".to_string(),
+        x if x == 0.75 => "¾".to_string(),
+        x => format!("{}", (x * 100.0).round() / 100.0),
+    }
+}
+
+/// What the forecasters expect to fall on a day, its daytime and its night together ("Snow 3–6 in"),
+/// or "" when their texts give no amount worth a word: under half an inch of snow, or a quarter
+/// inch of rain.
+fn day_amount(texts: &[&str]) -> String {
+    let mut out = Vec::new();
+    for (kind, least) in [("Snow", 0.5), ("Ice", 0.0), ("Rain", 0.25)] {
+        let (mut lo, mut hi, mut glaze) = (0.0, 0.0, false);
+        for text in texts {
+            for part in alert_amount(text).split(" · ") {
+                let Some((_, amount)) = part.split_once(' ').filter(|(k, _)| k.eq_ignore_ascii_case(kind)) else { continue };
+                glaze |= amount == "glaze";
+                if let Some((a, b)) = span_of(amount) {
+                    (lo, hi) = (lo + a, hi + b);
+                }
+            }
+        }
+        if hi > 0.0 && hi >= least {
+            out.push(if lo == 0.0 { format!("{kind} up to {} in", inches(hi)) } else if lo == hi { format!("{kind} {} in", inches(hi)) } else { format!("{kind} {}–{} in", inches(lo), inches(hi)) });
+        } else if glaze {
+            out.push(format!("{kind} glaze"));
+        }
+    }
+    out.truncate(2);
+    out.join(" · ")
+}
+
+/// The two ends, in inches, of an amount as `quantity` writes it.
+fn span_of(amount: &str) -> Option<(f64, f64)> {
+    let (bound, rest) = match amount.strip_prefix("up to ").or(amount.strip_prefix("under ")) {
+        Some(rest) => (true, rest),
+        None => (false, amount),
+    };
+    let (figures, unit) = rest.rsplit_once(' ')?;
+    let per = if unit == "ft" { 12.0 } else { 1.0 };
+    let value = |s: &str| match s { "¼" => Some(0.25), "½" => Some(0.5), "¾" => Some(0.75), s => s.parse::<f64>().ok() }.map(|v| v * per);
+    let (lo, hi) = figures.split_once('–').unwrap_or((figures, figures));
+    Some((if bound { 0.0 } else { value(lo)? }, value(hi)?))
 }
 
 /// The kind of precipitation a word names, where the words before it can change it
@@ -1143,15 +1310,7 @@ fn quantity(w: &[&str]) -> Option<String> {
         h => (lo, h),
     };
     let feet = lo >= 12.0 && lo % 12.0 == 0.0 && hi.map_or(true, |h| h % 12.0 == 0.0);
-    let show = |v: f64| {
-        let v = if feet { v / 12.0 } else { v };
-        match v {
-            x if x == 0.25 => "¼".to_string(),
-            x if x == 0.5 => "½".to_string(),
-            x if x == 0.75 => "¾".to_string(),
-            x => format!("{}", (x * 100.0).round() / 100.0),
-        }
-    };
+    let show = |v: f64| inches(if feet { v / 12.0 } else { v });
     let u = if feet { "ft" } else { "in" };
     Some(match hi {
         _ if lo == 0.0 && hi.is_none() => return None,
@@ -1560,6 +1719,7 @@ pub fn build_state(loc: &Value, nws: Option<&NwsData>, om: Option<&Value>, readi
         "outlook": build_outlook(om, now, offset),
         "alerts": alerts,
         "alertsAt": alerts_at,
+        "radar": nws.and_then(|n| radar_page(n.radar.as_deref()?)).map(Value::from).unwrap_or(previous["radar"].clone()),
         "nwsHigh": nws_high,
     }))
 }
@@ -1650,6 +1810,13 @@ pub fn advance(state: &Value, now: i64) -> Option<Value> {
 /// At most `limit` are announced at once; any further news is left out of the record, so the
 /// next check announces it instead of losing it.
 pub fn alerts_to_announce(alerts: &[Value], seen: &[Value], limit: usize) -> (Vec<Value>, Vec<Value>) {
+    alerts_to_tell(alerts, seen, limit, false, false)
+}
+
+/// `alerts_to_announce` for someone who wants to hear of warnings only (`warnings_only`), or who is
+/// asleep (`quiet`). Warnings always come through. In quiet hours other news is left out of the
+/// record, so it is announced in the morning if it still matters then.
+pub fn alerts_to_tell(alerts: &[Value], seen: &[Value], limit: usize, warnings_only: bool, quiet: bool) -> (Vec<Value>, Vec<Value>) {
     let id_of = |s: &Value| s.as_str().or(s["id"].as_str()).map(String::from);
     let known = |id: &str| seen.iter().find(|s| id_of(s).as_deref() == Some(id));
     let mut news = Vec::new();
@@ -1659,10 +1826,13 @@ pub fn alerts_to_announce(alerts: &[Value], seen: &[Value], limit: usize) -> (Ve
         if known(id).is_none() {
             let mut earlier = a["replaces"].as_array().into_iter().flatten().filter_map(|r| known(r.as_str()?));
             if earlier.all(|e| e["event"].is_string() && (e["event"] != a["event"] || rank(&a["severity"], &SEVERITY) < rank(&e["severity"], &SEVERITY))) {
-                if news.len() >= limit {
+                let wanted = is_warning(a) || !warnings_only;
+                if wanted && (news.len() >= limit || (quiet && !is_warning(a))) {
                     continue;
                 }
-                news.push(a.clone());
+                if wanted {
+                    news.push(a.clone());
+                }
             }
         }
         record.push(json!({ "id": id, "event": a["event"], "severity": a["severity"] }));
@@ -1676,6 +1846,25 @@ pub fn alerts_to_announce(alerts: &[Value], seen: &[Value], limit: usize) -> (Ve
     }
     record.truncate(80);
     (news, record)
+}
+
+/// How long before rain or snow starts it is announced, and how long after that the place is left alone.
+const RAIN_NOTICE_MS: i64 = 17 * 60_000;
+pub const RAIN_NOTICE_REST_MS: i64 = 2 * HOUR_MS;
+
+/// Title and text of the notification for rain or snow about to start ("Rain in 15 min" / "Around
+/// 6:45 PM, until about 8 PM · Springfield, IL"). Only what the 15-minute model times and the
+/// Weather Service does not doubt is worth one, and only from a forecast that is not old.
+pub fn rain_notice(state: &Value, place: &str, now: i64) -> Option<(String, String)> {
+    let next = &state["nextPrecip"];
+    let start = time_of(next, "startsAt").filter(|t| (1..=RAIN_NOTICE_MS).contains(&(t - now)))?;
+    if next["certainty"] != "timed" || now - time_of(state, "updatedAt")? > 45 * 60_000 {
+        return None;
+    }
+    let offset = num(&state["utcOffset"]).unwrap_or(0.0) as i32;
+    let until = time_of(next, "endsAt").map(|t| format!(", until about {}", clock(t, offset))).unwrap_or_default();
+    let title = format!("{} in {} min", kind_word(next["kind"].as_str().unwrap_or("")), minutes_shown((start - now) as f64 / 60_000.0));
+    Some((title, format!("Around {}{until}{}", clock(start, offset), if place.is_empty() { String::new() } else { format!(" · {place}") })))
 }
 
 /// Title and text of the notification for an alert:

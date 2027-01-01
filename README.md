@@ -33,7 +33,7 @@ The first run asks for a US zip code. No account or API key is needed.
 | Source | Used for |
 |---|---|
 | [National Weather Service](https://www.weather.gov/documentation/services-web-api) (api.weather.gov) | Current conditions measured at the nearest official station, forecast highs and lows, hourly forecast, forecast text, official alerts |
-| [Open-Meteo](https://open-meteo.com/) | Sky conditions, 15-minute precipitation timing, UV, sunrise and sunset; current conditions where no station is close by |
+| [Open-Meteo](https://open-meteo.com/) | Sky conditions, 15-minute precipitation timing, UV, sunrise and sunset, days 8 to 14; current conditions where no station is close by |
 | [Zippopotam.us](https://api.zippopotam.us/) | Zip code to coordinates (Open-Meteo geocoding as a fallback) |
 
 The temperature, humidity, wind, pressure and visibility shown for "now" are measured ones

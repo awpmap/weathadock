@@ -211,6 +211,13 @@ pub fn set_topmost(h: Handle, on: bool) {
     }
 }
 /// Bring to the front of the normal windows without taking focus or staying always-on-top.
+/// Open a web page in the person's browser.
+pub fn open_in_browser(url: &str) {
+    use windows::core::HSTRING;
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(url), PCWSTR::null(), PCWSTR::null(), windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL) };
+}
+
 /// Whether the keyboard goes to this window.
 pub fn is_foreground(h: Handle) -> bool {
     unsafe { GetForegroundWindow() == hwnd(h) }

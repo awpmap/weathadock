@@ -268,7 +268,7 @@ pub fn handle_of(window: &tauri::WebviewWindow) -> Option<Handle> {
 /// `(left, right)` x coordinates. With centered taskbar icons this is the wide free area a
 /// docked weather strip can use; with left-aligned icons it is empty or a few pixels.
 /// Windows 11 draws the taskbar without child windows, so the buttons are located through
-/// UI Automation. Called only when the strip is placed, never on a timer.
+/// UI Automation, which takes some milliseconds: never ask from the half-second tick.
 pub fn taskbar_free_left() -> Option<(i32, i32)> {
     use windows::core::BSTR;
     use windows::Win32::System::Variant::VARIANT;
@@ -289,6 +289,113 @@ pub fn taskbar_free_left() -> Option<(i32, i32)> {
         let left = find("WidgetsButton").filter(|w| w.right > w.left && w.left < start.left).map_or(bar_rect.left, |w| w.right);
         Some((left, start.left))
     }
+}
+
+/// Tells the Start button's moves to `watch_taskbar`.
+#[windows::core::implement(windows::Win32::UI::Accessibility::IUIAutomationPropertyChangedEventHandler)]
+struct StartMoved(std::sync::mpsc::Sender<&'static str>);
+
+impl windows::Win32::UI::Accessibility::IUIAutomationPropertyChangedEventHandler_Impl for StartMoved_Impl {
+    fn HandlePropertyChangedEvent(
+        &self,
+        _: windows::core::Ref<windows::Win32::UI::Accessibility::IUIAutomationElement>,
+        _: windows::Win32::UI::Accessibility::UIA_PROPERTY_ID,
+        _: &windows::Win32::System::Variant::VARIANT,
+    ) -> windows::core::Result<()> {
+        let _ = self.0.send("Start moved");
+        Ok(())
+    }
+}
+
+/// Ask UI Automation to tell `watch_taskbar` when the Start button of the present taskbar moves.
+/// What it returns keeps the request alive.
+pub fn on_start_moved() -> Option<windows::Win32::UI::Accessibility::IUIAutomation> {
+    use windows::core::BSTR;
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
+    use windows::Win32::System::Variant::VARIANT;
+    use windows::Win32::UI::Accessibility::*;
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let uia: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
+        let root = uia.ElementFromHandle(FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()).ok()?).ok()?;
+        let is_start = uia.CreatePropertyCondition(UIA_AutomationIdPropertyId, &VARIANT::from(BSTR::from("StartButton"))).ok()?;
+        let start = root.FindFirst(TreeScope_Descendants, &is_start).ok()?;
+        let handler: IUIAutomationPropertyChangedEventHandler = StartMoved(TASKBAR.get()?.0.clone()).into();
+        uia.AddPropertyChangedEventHandlerNativeArray(&start, TreeScope_Element, None, &handler, &[UIA_BoundingRectanglePropertyId]).ok()?;
+        Some(uia)
+    }
+}
+
+static TASKBAR: std::sync::OnceLock<(std::sync::mpsc::Sender<&'static str>, u32, u32)> = std::sync::OnceLock::new();
+
+/// Everything that can move the taskbar's buttons or change its colours, as it happens: an app's
+/// window opening or closing (told by the same messages the taskbar itself goes by), the Start
+/// button moving, a new taskbar after Explorer restarted, another screen or taskbar setting.
+pub fn watch_taskbar() -> std::sync::mpsc::Receiver<&'static str> {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    unsafe extern "system" fn heard(h: HWND, msg: u32, wp: windows::Win32::Foundation::WPARAM, lp: windows::Win32::Foundation::LPARAM) -> windows::Win32::Foundation::LRESULT {
+        if let Some((tell, shell, created)) = TASKBAR.get() {
+            // The top bit of the shell's code only marks a full-screen app.
+            let why = match msg {
+                m if m == *shell => match wp.0 as u32 & 0x7fff {
+                    HSHELL_WINDOWCREATED => Some("app opened"),
+                    HSHELL_WINDOWDESTROYED => Some("app closed"),
+                    _ => None,
+                },
+                m if m == *created => Some("new taskbar"),
+                WM_SETTINGCHANGE => Some("setting"),
+                WM_DISPLAYCHANGE => Some("screen"),
+                _ => None,
+            };
+            if let Some(why) = why {
+                let _ = tell.send(why);
+            }
+        }
+        unsafe { DefWindowProcW(h, msg, wp, lp) }
+    }
+    let (tell, changes) = std::sync::mpsc::channel();
+    let _ = tell.send("start");
+    let _ = TASKBAR.set(unsafe { (tell, RegisterWindowMessageW(w!("SHELLHOOK")), RegisterWindowMessageW(w!("TaskbarCreated"))) });
+    // A window of its own, never shown, whose thread does nothing else: Windows waits for an answer
+    // to some of these messages.
+    std::thread::spawn(move || unsafe {
+        let class = WNDCLASSW { lpfnWndProc: Some(heard), lpszClassName: w!("WeathaDockTaskbarWatch"), ..Default::default() };
+        RegisterClassW(&class);
+        let Ok(window) = CreateWindowExW(WINDOW_EX_STYLE(0), class.lpszClassName, w!("WeathaDock"), WS_POPUP, 0, 0, 0, 0, None, None, None, None) else { return };
+        let _ = RegisterShellHookWindow(window);
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            DispatchMessageW(&msg);
+        }
+    });
+    changes
+}
+
+/// Whether the taskbar keeps its icons in the middle, as Windows 11 does unless the person chose the
+/// left. (On Windows 10 no free stretch is ever found, so it does not matter there.)
+pub fn taskbar_is_centered() -> bool {
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+    let (mut value, mut size) = (1u32, 4u32);
+    unsafe {
+        let _ = RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced"),
+            w!("TaskbarAl"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some(&mut value as *mut u32 as *mut core::ffi::c_void),
+            Some(&mut size),
+        )
+        .is_ok();
+    }
+    value != 0
+}
+
+/// How far the taskbar has slid out of sight at the bottom of the screen ("Automatically hide the
+/// taskbar"), in physical px.
+pub fn taskbar_tucked_by(bar: &Rect) -> i32 {
+    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CYSCREEN};
+    (bar.bottom - unsafe { GetSystemMetrics(SM_CYSCREEN) }).max(0)
 }
 
 /// Whether Windows is set to a light taskbar ("Light" Windows mode).

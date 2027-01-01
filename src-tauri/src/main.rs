@@ -20,6 +20,7 @@ use tauri::menu::{CheckMenuItemBuilder, Menu, MenuBuilder, MenuItemBuilder, Subm
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry};
 use tauri_plugin_autostart::ManagerExt as _;
+use weathadock_core::dock;
 use weathadock_core::{bar, settings, weather};
 
 use net::{chrono_now_ms as now_ms, Net};
@@ -75,6 +76,8 @@ struct Shared {
     dock: Mutex<(u32, bool)>,
     /// Where the pill goes, and the number of the look that found it.
     spot: Mutex<Option<(u64, Spot)>>,
+    /// Where the docked strip has settled on the taskbar.
+    dock_home: Mutex<Option<dock::Home>>,
     pending_section: Mutex<Option<String>>,
     quick: Mutex<Quick>,
     #[cfg_attr(target_os = "macos", allow(dead_code))]
@@ -1009,6 +1012,71 @@ fn rebuild_widget(app: &AppHandle) {
     });
 }
 
+/// Where the docked strip belongs at this moment (see `dock::home`). A taskbar that has slid out of
+/// sight is not asked again: the strip stays where the taskbar is when it shows.
+#[cfg(windows)]
+fn dock_home_now(app: &AppHandle, bar: &win32::Rect, scale: f64) -> Option<dock::Home> {
+    let before = *shared(app).dock_home.lock().unwrap();
+    let tucked = win32::taskbar_tucked_by(bar);
+    if before.is_some() && tucked > 0 {
+        return before;
+    }
+    let bar = (bar.left, bar.top - tucked, bar.right, bar.bottom - tucked);
+    dock::home(win32::taskbar_free_left(), before, bar, win32::taskbar_is_centered(), scale)
+}
+
+/// How long the taskbar must be still before the docked strip looks at it: its buttons slide to
+/// their places when an app opens or closes.
+#[cfg(windows)]
+const STILL: Duration = Duration::from_millis(350);
+
+/// Keep the docked strip clear of the taskbar's buttons and its text readable on a light or a dark
+/// taskbar. Windows tells when something about the taskbar changes (`win32::watch_taskbar`); until
+/// then this thread sleeps. It is a thread of its own because the taskbar can be slow to answer.
+#[cfg(windows)]
+fn follow_taskbar(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let changes = win32::watch_taskbar();
+        let mut moves = None;
+        while let Ok(mut why) = changes.recv() {
+            if why == "new taskbar" {
+                moves = None;
+            }
+            let look = || {
+                let pill = window(&app, "pill").filter(|w| docked(&app) && w.is_visible().unwrap_or(false))?;
+                let (bar, _) = win32::taskbar_rects()?;
+                Some((dock_home_now(&app, &bar, pill.scale_factor().unwrap_or(1.0)), win32::taskbar_is_light()))
+            };
+            // Two looks with the same answer, and nothing new in between: the buttons are at rest.
+            let mut before = None;
+            let seen = loop {
+                while let Ok(next) = changes.recv_timeout(STILL) {
+                    if next == "new taskbar" {
+                        moves = None;
+                    }
+                    why = next;
+                }
+                let seen = look();
+                if seen.is_none() || seen == before {
+                    break seen;
+                }
+                before = seen;
+            };
+            if moves.is_none() && docked(&app) {
+                moves = win32::on_start_moved();
+                trace(format!("told when Start moves: {}", moves.is_some()));
+            }
+            let Some(seen) = seen else { continue };
+            let now = (*shared(&app).dock_home.lock().unwrap(), shared(&app).dock.lock().unwrap().1);
+            trace(format!("taskbar ({why}): {now:?} -> {seen:?}"));
+            if seen != now {
+                place_pill(&app);
+            }
+        }
+    });
+}
+
 /// Where the pill goes, in physical px: the edge that stays put when its width changes, its top and
 /// its height.
 #[derive(Clone, Copy)]
@@ -1024,37 +1092,38 @@ enum Edge {
     Right(i32),
 }
 
+/// What a look at the taskbar tells: where the pill goes, its home when docked, and whether the
+/// taskbar is light (nothing when there is no usable taskbar).
+struct Look {
+    spot: Spot,
+    home: Option<dock::Home>,
+    light: Option<bool>,
+}
+
 /// Where the pill belongs: docked left of the Start button, or over the taskbar just left of the
-/// tray icons. With it, the room there is when docked, and whether the taskbar is light.
-fn pill_spot(app: &AppHandle) -> (Option<(u32, bool)>, Spot) {
+/// tray icons.
+fn pill_spot(app: &AppHandle) -> Look {
     #[cfg(windows)]
     if let Some((bar, tray)) = win32::taskbar_rects() {
         let height = bar.bottom - bar.top;
         let horizontal = bar.right - bar.left > height * 3;
         if horizontal && height >= 30 {
             let scale = window(app, "pill").and_then(|w| w.scale_factor().ok()).unwrap_or(1.0);
-            let mut dock = (0u32, win32::taskbar_is_light());
-            let mut edge = None;
-            if docked(app) {
-                // Docked: the empty stretch left of the Start button on a centered taskbar.
-                let margin = (height as f64 * 0.25) as i32;
-                if let Some((left, right)) = win32::taskbar_free_left() {
-                    let room = ((right - left - 2 * margin) as f64 / scale) as i32;
-                    if room >= 150 {
-                        dock.0 = room.min(1060) as u32;
-                        edge = Some(Edge::Left(left + margin));
-                    }
-                }
+            // Docked: the empty stretch left of the Start button on a centered taskbar.
+            let home = if docked(app) { dock_home_now(app, &bar, scale) } else { None };
+            let light = Some(win32::taskbar_is_light());
+            if let Some(h) = home {
+                return Look { spot: Spot { edge: Edge::Left(h.x), y: h.bar.1, height }, home, light };
             }
             // Otherwise (no free stretch, for example left-aligned icons) it sits by the tray.
-            let edge = edge.unwrap_or_else(|| Edge::Right(tray.map(|t| t.left).filter(|&l| l > (bar.left + bar.right) / 2).unwrap_or(bar.right - 340) - 8));
-            return (Some(dock), Spot { edge, y: bar.top, height });
+            let right = tray.map(|t| t.left).filter(|&l| l > (bar.left + bar.right) / 2).unwrap_or(bar.right - 340) - 8;
+            return Look { spot: Spot { edge: Edge::Right(right), y: bar.top, height }, home, light };
         }
     }
     // No usable taskbar: float in the bottom-right corner of the work area instead.
     let (ax, ay, aw, ah, scale) = work_area(app, None);
     let height = (44.0 * scale) as i32;
-    (None, Spot { edge: Edge::Right(ax + aw - (16.0 * scale) as i32), y: ay + ah - height - (12.0 * scale) as i32, height })
+    Look { spot: Spot { edge: Edge::Right(ax + aw - (16.0 * scale) as i32), y: ay + ah - height - (12.0 * scale) as i32, height }, home: None, light: None }
 }
 
 /// Look where the pill belongs now and keep the answer. The taskbar can take a while to answer and
@@ -1062,14 +1131,16 @@ fn pill_spot(app: &AppHandle) -> (Option<(u32, bool)>, Spot) {
 fn look_for_pill(app: &AppHandle) {
     static LOOKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let number = LOOKS.fetch_add(1, Ordering::Relaxed);
-    let (dock, spot) = pill_spot(app);
+    let look = pill_spot(app);
     let st = shared(app);
     let mut last = st.spot.lock().unwrap();
     if last.as_ref().is_some_and(|l| l.0 > number) {
         return;
     }
-    *last = Some((number, spot));
-    let Some(dock) = dock else { return };
+    *last = Some((number, look.spot));
+    let Some(light) = look.light else { return };
+    *st.dock_home.lock().unwrap() = look.home;
+    let dock = (look.home.map_or(0, |h| h.room), light);
     let changed = std::mem::replace(&mut *st.dock.lock().unwrap(), dock) != dock;
     drop(last);
     if changed {
@@ -1900,8 +1971,6 @@ fn set_content_size(app: AppHandle, window: WebviewWindow, width: f64, height: f
             }
             st.sizes.lock().unwrap().insert("pill".into(), (width, previous.1));
             fit_pill(&app);
-            // The taskbar's buttons may have moved since the last look.
-            off_main(&app, place_pill);
         }
         "quick" => {
             let beside = st.quick.lock().unwrap().beside;
@@ -2105,6 +2174,7 @@ fn main() {
                 rain_told: Mutex::default(),
                 dock: Mutex::new((0, false)),
                 spot: Mutex::new(None),
+                dock_home: Mutex::new(None),
                 started: std::time::Instant::now(),
                 pending_section: Mutex::new(None),
                 quick: Mutex::new(Quick::default()),
@@ -2128,6 +2198,8 @@ fn main() {
             start_scheduler(&handle);
             start_turns(&handle);
             start_ticking(&handle);
+            #[cfg(windows)]
+            follow_taskbar(&handle);
             // Look for updates shortly after launch and then every six hours.
             let updates = handle.clone();
             tauri::async_runtime::spawn(async move {

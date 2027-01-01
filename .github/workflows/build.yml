@@ -257,7 +257,7 @@ jobs:
           $strip = [Smoke.Win]::Visible($dock.Id, 30)
           "STRIP docked: $strip"
           # There is room here for the words beside the temperature; 80 is the width before they are known.
-          if ($strip -match '^80x') { Write-Error "The docked strip is cut off: it kept the width it had before its words were known."; exit 1 }
+          if ($strip -match '^80x') { Get-Content $env:WEATHADOCK_LOG | Select-Object -Last 40; Write-Error "The docked strip is cut off: it kept the width it had before its words were known."; exit 1 }
           # The strip never takes focus. Its right-click menu must still open, and the strip must
           # be back on top once the menu is closed.
           Add-Type -Namespace Smoke -Name Menu -MemberDefinition @'
@@ -358,8 +358,14 @@ jobs:
           $cpu1 = Get-AppCpu
           "IDLE docked on the taskbar: app {0:N2} s + webview {1:N2} s of processor time in 30 s = {2:N1}% of one core ({3} processes)" -f ($cpu1[0] - $cpu0[0]), ($cpu1[1] - $cpu0[1]), ((($cpu1[0] - $cpu0[0]) + ($cpu1[1] - $cpu0[1])) / 30 * 100), $cpu1[2]
           # Crowd the taskbar: on a centered taskbar every extra app button pushes Start to the left,
-          # into the stretch the docked strip uses. The strip must shrink or step aside (the tray
-          # icon then shows the temperature), never sit on app buttons, and return afterwards.
+          # into the stretch the docked strip uses. The strip must get narrower, never sit on the
+          # Start button, and widen again afterwards.
+          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+          function Get-StartLeft {
+            $ae = [System.Windows.Automation.AutomationElement]
+            $bar = $ae::RootElement.FindFirst('Children', (New-Object System.Windows.Automation.PropertyCondition $ae::ClassNameProperty, 'Shell_TrayWnd'))
+            [int]$bar.FindFirst('Descendants', (New-Object System.Windows.Automation.PropertyCondition $ae::AutomationIdProperty, 'StartButton')).Current.BoundingRectangle.Left
+          }
           $crowd = @()
           foreach ($exe in 'notepad', 'cmd', 'taskmgr', 'regedit', 'charmap', 'msinfo32', 'resmon', 'dxdiag', 'winver', 'msconfig', 'cleanmgr', 'odbcad32', 'iexpress', 'mspaint') {
             try { $crowd += Start-Process $exe -PassThru -ErrorAction Stop } catch { "CROWD could not start $exe" }
@@ -373,10 +379,12 @@ jobs:
             [Convert]::ToBase64String([IO.File]::ReadAllBytes("smoke/crowd$shot.jpg")) -split '(.{4000})' | Where-Object { $_ }
             Write-Output "SCREENSHOT$shot-END"
           }
-          "STRIP on a full taskbar: " + [Smoke.Win]::Visible($dock.Id, 30)
+          $full = [Smoke.Win]::Visible($dock.Id, 30)
+          $start = Get-StartLeft
+          "STRIP on a full taskbar: $full(Start button at $start)"
           $crowd | ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
           Get-Process notepad, taskmgr, regedit, charmap, msinfo32, resmon, perfmon, dxdiag, winver, msconfig, cleanmgr, odbcad32, iexpress, mspaint -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-          Start-Sleep -Seconds 12
+          Start-Sleep -Seconds 20
           $strip = New-Object System.Drawing.Bitmap $b.Width, 160
           [System.Drawing.Graphics]::FromImage($strip).CopyFromScreen(0, ($b.Height - 160), 0, 0, (New-Object System.Drawing.Size $b.Width, 160))
           $strip.Save("smoke/crowd9.jpg", $jpeg, $q)
@@ -391,6 +399,9 @@ jobs:
           # Where "now" was measured: the stations in reach and what the app read at the nearest.
           Get-Content $env:WEATHADOCK_LOG -ErrorAction SilentlyContinue | Where-Object { $_ -match '^(stations in reach|now):' } | ForEach-Object { "STATION $_" }
           $env:WEATHADOCK_LOG = $null
+          if ($full -notmatch '^(\d+)x\d+ at (\d+),\d+ on top; ') { Write-Error "On a full taskbar the docked strip went away."; exit 1 }
+          if ([int]$Matches[1] + [int]$Matches[2] -gt $start + 2) { Write-Error "On a full taskbar the docked strip covers the Start button."; exit 1 }
+          if ([int]($back -split 'x')[0] -le [int]($full -split 'x')[0]) { Write-Error "After the taskbar emptied again, the docked strip did not get its width back."; exit 1 }
           if ($back -notmatch '\d on top; ') { Write-Error "After the taskbar emptied again, the docked strip did not come back."; exit 1 }
           # Fourth run: a desktop widget set to stay above other windows. Once a full-screen
           # window has come and gone, the widget must be back on screen and still on top.

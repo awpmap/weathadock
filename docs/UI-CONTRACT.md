@@ -327,7 +327,8 @@ sky.showContextMenu(): void         // widget + pill: call on right-click (conte
 `Settings.placement = 'taskbar'` replaces the desktop widget with the pill window docked in the free
 space left of the Start button. `sky.getDock()` / `sky.onDock(cb)` give `{ room, light }`: the logical
 pixels available (0 when the taskbar has no free stretch, in which case the pill keeps its place by
-the tray) and whether the taskbar is light. `Settings.taskbar = { condition, highLow, hint: boolean, hours: 0|2|4|6|8 }`
+the tray) and whether the taskbar is light. From 1.1.39 main looks again whenever the
+taskbar changes, so `room` changes while the strip is up, down to 95 when the taskbar is full. `Settings.taskbar = { condition, highLow, hint: boolean, hours: 0|2|4|6|8 }`
 chooses what the strip shows, and on a Mac the menu bar; patch it as a whole object. The pill drops hours, then the words, then the hint to fit.
 
 ## Revision 6: mouse battery (removed)

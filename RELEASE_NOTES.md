@@ -1,3 +1,9 @@
+## WeathaDock 1.1.39
+
+**The taskbar weather makes room.** On Windows, when you open more apps and the taskbar's icons spread out, the weather beside them gets narrower instead of sitting under them, and widens again when they close. It stays in its place even when the taskbar is full.
+
+**Readable at once.** When Windows switches between light and dark, the taskbar weather follows at once.
+
 ## WeathaDock 1.1.38
 
 **You decide when to update.** "Check for updates" now only looks. If there is a newer version, an "Update now" button appears, and nothing is downloaded or installed until you click it. The check in the background works the same way.

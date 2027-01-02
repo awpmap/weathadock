@@ -323,11 +323,12 @@
     var ds = s.daily || [];
     if (!ds.length) return '';
     var lo = Infinity, hi = -Infinity, cur = s.current && s.current.temp;
-    ds.forEach(function (d) { if (d.low != null) lo = Math.min(lo, d.low); if (d.high != null) hi = Math.max(hi, d.high); });
+    var out = s.outlook || [];
+    ds.concat(out).forEach(function (d) { if (d.low != null) lo = Math.min(lo, d.low); if (d.high != null) hi = Math.max(hi, d.high); });
     if (cur != null) { lo = Math.min(lo, cur); hi = Math.max(hi, cur); }
     var span = Math.max(1, hi - lo);
     var open = ui.open[s.location ? s.location.zip : ''] || {};
-    return '<section class="card pad" aria-labelledby="wk-' + esc(s.location && s.location.zip) + '"><div class="card-h"><span id="wk-' + esc(s.location && s.location.zip) + '">' + I.gl('calendar') + '7-day forecast</span></div><div class="days">' +
+    return '<section class="card pad" aria-labelledby="wk-' + esc(s.location && s.location.zip) + '"><div class="card-h"><span id="wk-' + esc(s.location && s.location.zip) + '">' + I.gl('calendar') + (out.length ? '14-day' : '7-day') + ' forecast</span></div><div class="days">' +
       ds.map(function (d, i) {
         var name = i === 0 ? 'Today' : F.dateWeekday(d.date) || d.name;
         var bar = d.low == null || d.high == null ? '<span class="range"></span>' :
@@ -345,7 +346,11 @@
           (!d.dayText && !d.nightText ? '<p>No detailed forecast text for this day yet.</p>' : '') +
           (d.sunrise || d.sunset ? '<div class="day-sun">' + (d.sunrise ? '<span>Sunrise <b>' + esc(F.time(d.sunrise, t)) + '</b></span>' : '') + (d.sunset ? '<span>Sunset <b>' + esc(F.time(d.sunset, t)) + '</b></span>' : '') + '</div>' : '') +
           '</div></div>';
-      }).join('') + '</div></section>';
+      }).join('') + '</div>' + (out.length ? '<h3 class="far-h">Days 8 to 14: a rough guide</h3><p class="far-p">Forecasts this far ahead are right only about half the time, and these days will change. They come from Open-Meteo\u2019s computer models.</p><div class="days is-far">' +
+      out.map(function (d) {
+        return '<div class="day"><div class="day-row" role="img" aria-label="' + esc(F.dateWeekday(d.date, true) + ' ' + F.dateLabel(d.date) + ', ' + d.condition + ', high ' + F.whole(d.high) + ', low ' + F.whole(d.low)) + '"><span class="day-n">' + esc(F.dateWeekday(d.date)) + ' ' + esc(d.date.slice(8).replace(/^0/, '')) + '</span>' + I.wx(d.icon, true) +
+          '<span class="day-p">' + (d.precipProb >= 20 ? d.precipProb + '%' : '') + '</span><span class="day-hl"><span class="day-lo">' + F.deg(d.low) + '</span><span class="range" aria-hidden="true"><i style="left:' + (((d.low - lo) / span) * 100).toFixed(1) + '%;right:' + (((hi - d.high) / span) * 100).toFixed(1) + '%;background:linear-gradient(90deg,' + tempColor(d.low) + ',' + tempColor(d.high) + ')"></i></span><span class="day-hi">' + F.deg(d.high) + '</span></span></div></div>';
+      }).join('') + '</div>' : '') + '</section>';
   }
 
   var STOPS = [[0, [150, 170, 255]], [25, [116, 176, 255]], [42, [92, 205, 240]], [56, [108, 224, 186]], [68, [246, 219, 96]], [80, [255, 176, 72]], [95, [255, 110, 78]]];

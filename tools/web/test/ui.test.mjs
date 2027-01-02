@@ -144,8 +144,12 @@ for (const device of ["iPhone SE (3rd gen)", "iPhone 17", "iPhone 17 Pro Max"]) 
     /* every alert the services sent is counted, the first one named */
     assert.ok(await page.locator(".page:not([inert]) .al-row").count() === 1);
     /* the week: seven rows at most, each with high and low */
-    const days = await page.locator(".page:not([inert]) .day").count();
-    assert.ok(days >= 3 && days <= 8, `days ${days}`);
+    const days = await page.locator(".page:not([inert]) .days:not(.is-far) .day").count();
+    assert.ok(days >= 3 && days <= 7, `days ${days}`);
+    /* days 8 to 14 apart from it, as a rough guide */
+    assert.equal(await page.locator(".page:not([inert]) .days.is-far .day").count(), 7);
+    await page.locator(".page:not([inert]) .far-h").evaluate((e) => e.scrollIntoView({ block: "center" }));
+    await shot(page, `02b-days-${tag}`);
     await page.locator(".page:not([inert])").evaluate((e) => e.scrollTo(0, e.scrollHeight));
     await page.waitForTimeout(300);
     await shot(page, `03-overview-bottom-${tag}`);

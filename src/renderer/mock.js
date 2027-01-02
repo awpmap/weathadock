@@ -193,7 +193,7 @@
       status: status, error: error || null, stale: false, updatedAt: null, sources: { nws: false, openMeteo: false },
       location: status === 'error' ? LOC : null, current: null, today: null,
       nextPrecip: { kind: null, certainty: null, isNow: false, startsAt: null, endsAt: null, minutesUntil: null, headline: '' },
-      minutely: [], hourly: [], daily: [], alerts: []
+      minutely: [], hourly: [], daily: [], outlook: [], alerts: []
     };
   }
 
@@ -264,6 +264,16 @@
       });
     }
 
+    /* days 8 to 14, a rough guide */
+    var outlook = [];
+    for (var f = 7; f < 14; f++) {
+      var fp = tzParts(midnight + f * 24 * HOUR + 12 * HOUR), fi = sc.icons[(f * 3) % 7];
+      outlook.push({
+        date: fp.year + '-' + fp.month + '-' + fp.day, name: names[new Date(Date.UTC(+fp.year, +fp.month - 1, +fp.day)).getUTCDay()],
+        high: sc.highs[(f * 3) % 7] + f % 4, low: sc.lows[(f * 3) % 7] - f % 3, icon: fi, condition: label(fi, true), precipProb: sc.pops[(f * 3) % 7]
+      });
+    }
+
     var q0 = Math.floor(now / (15 * MIN)) * 15 * MIN;
     var mk = sc.precip.kind === 'storm' ? 'rain' : sc.precip.kind;
     var minutely = [];
@@ -287,7 +297,7 @@
         endsAt: sc.precip.end == null ? null : iso(now + sc.precip.end * MIN),
         minutesUntil: sc.precip.start == null ? null : Math.max(0, sc.precip.start), headline: sc.precip.headline
       },
-      minutely: minutely, hourly: hourly, daily: daily,
+      minutely: minutely, hourly: hourly, daily: daily, outlook: outlook,
       alerts: sc.alerts.map(function (a) {
         return {
           id: a.id, event: a.event, severity: a.severity, urgency: a.urgency, certainty: a.certainty, headline: a.headline,

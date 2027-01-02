@@ -1007,3 +1007,29 @@ fn zip_from_the_geocoder() {
     assert_eq!(place_from_geocoder("99999", &body), None);
     assert_eq!(state_abbreviation("Puerto Rico"), Some("PR"));
 }
+
+// ---------------------------------------------------------------- days 8 to 14
+
+#[test]
+fn the_second_week_is_kept_apart_as_a_rough_guide() {
+    let (n, mut o) = (nws(NOW), open_meteo(NOW));
+    let first = o["daily"]["time"][0].as_i64().unwrap();
+    o["daily"] = json!({ "time": (0..15).map(|i| first + i * 86_400).collect::<Vec<_>>(), "weather_code": vec![61; 15],
+        "temperature_2m_max": (0..15).map(|i| 50.4 + i as f64).collect::<Vec<_>>(), "temperature_2m_min": vec![39.0; 15], "precipitation_probability_max": vec![35; 15] });
+    o["daily"]["temperature_2m_max"][12] = Value::Null;
+    let s = state(Some(&n), Some(&o), NOW);
+    let days = |list: &Value| list.as_array().unwrap().iter().map(|d| d["date"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!(days(&s["daily"]), (18..25).map(|d| format!("2026-11-{d}")).collect::<Vec<_>>(), "the week stays the Weather Service's");
+    assert_eq!(days(&s["outlook"]), ["2026-11-25", "2026-11-26", "2026-11-27", "2026-11-28", "2026-11-29", "2026-12-01"], "a day without figures is left out");
+    assert_eq!(s["outlook"][0], json!({ "date": "2026-11-25", "name": "Wed", "high": 57, "low": 39, "icon": "rain", "condition": "Light Rain", "precipProb": 35.0 }));
+    assert_eq!(state(Some(&n), None, NOW)["outlook"], json!([]));
+    // Nothing is counted twice and no day is lost when midnight passes without fresh data.
+    let later = advance(&s, NOW + 11 * HOUR).unwrap();
+    assert_eq!([days(&later["daily"]), days(&later["outlook"])].concat(), [days(&s["daily"])[1..].to_vec(), days(&s["outlook"])].concat());
+}
+
+#[test]
+fn fifteen_days_are_asked_for_but_only_the_hours_in_use() {
+    let url = weathadock_core::weather::open_meteo_url(41.9, -87.6);
+    assert!(url.contains("&forecast_days=15&forecast_hours=72&"), "{url}");
+}

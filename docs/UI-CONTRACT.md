@@ -457,3 +457,12 @@ What main guarantees, and what the pages must keep to:
   of the detail window says so at the top, and the daily page names the source it really used.
 - **From 18:00 at the place** the strip gives tonight's low and tomorrow's high in place of
   today's high and low. `feels` is set when it is 10 degrees or more from the temperature.
+
+## Revision 11: days 8 to 14
+
+- **`outlook`** lists the days after the seven in `daily`: `{ date, name, high, low, icon, condition, precipProb }`,
+  from Open-Meteo alone, since the Weather Service looks a week ahead. It is empty when Open-Meteo
+  did not answer, and missing from forecasts kept by earlier versions.
+- It is shown only in the detail window and in the iPhone app, apart from the week, faded, and
+  with a line saying how far such a forecast can be trusted (about half the time at ten days and
+  beyond, says NOAA). Never on the strip, in the menu bar or in the widget.

@@ -1,7 +1,7 @@
 {
   "name": "WeathaDock",
   "short_name": "WeathaDock",
-  "description": "Current conditions, rain timing, 48-hour and 7-day forecasts and official National Weather Service alerts.",
+  "description": "Current conditions, rain timing, 48-hour and 14-day forecasts and official National Weather Service alerts.",
   "id": "./",
   "start_url": "./",
   "scope": "./",

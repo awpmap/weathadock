@@ -246,6 +246,12 @@ html[data-sky="night-snow"] { --sky: linear-gradient(180deg, #1e2c42 0%, #182335
 .day-part h4 { margin: 0 0 0.15rem; font-size: 0.78rem; font-weight: 650; color: var(--t1); text-transform: uppercase; letter-spacing: 0.04em; display: flex; align-items: center; gap: 0.35rem; }
 .day-part h4 .wx { font-size: 1.2rem; }
 .day-sun { display: flex; flex-wrap: wrap; gap: 0.3rem 1.2rem; margin-top: 0.6rem; font-size: 0.82rem; }
+/* the second week steps back: a guide, not a promise */
+.far-h { margin: 1.1rem 0 0.2rem; font-size: 0.95rem; font-weight: 650; }
+.far-p { margin: 0 0 0.3rem; font-size: 0.82rem; line-height: 1.4; color: var(--t2); }
+.days.is-far .day-row { min-height: 2.5rem; }
+.days.is-far :is(.wx, .range) { opacity: 0.6; }
+.days.is-far :is(.day-n, .day-hi) { font-weight: 500; color: var(--t2); }
 .day-sun b { color: var(--t1); font-weight: 600; }
 
 /* when text is large, rows restack instead of clipping */

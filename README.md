@@ -11,7 +11,7 @@ A translucent desktop weather widget for Windows 10 and 11, and the weather in t
   sky and the next 8 hours; an active alert shows there as a warning triangle and a few words.
 - **Places can take turns**: mark two or more saved places with Rotate and they alternate on the
   taskbar or in the menu bar, 10 seconds each.
-- **Click anything** to open the full window: overview, 48-hour chart, 7-day forecast, full alert
+- **Click anything** to open the full window: overview, 48-hour chart, 14-day forecast, full alert
   text, and settings.
 
 ## Install

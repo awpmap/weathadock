@@ -2,10 +2,12 @@
 //! whatever the services send. Each test here is one of those promises.
 use serde_json::{json, Value};
 use weathadock_core::weather::{
+    alerts_to_tell, rain_notice, read_spread, spread_due, with_spread,
     advance, alert_amount, alert_notice, alert_notice_in, alert_topic, offset_at, place_from_geocoder, state_abbreviation, alerts_to_announce, build_state, feels_like, ground_elevation, icon_from_text, nearby_stations, read_station, with_alerts, NwsData, Reading, Station,
 };
 
 const HOUR: i64 = 3_600_000;
+const MIN: i64 = 60_000;
 const OFFSET: i64 = -6 * HOUR; // Central Standard Time
 /// Wednesday 18 November 2026, 2:07 PM in Chicago.
 const NOW: i64 = 1_795_032_420_000;
@@ -74,6 +76,7 @@ fn nws(now: i64) -> NwsData {
         hourly: nws_hours(now, "Sunny", 5),
         alerts: Some(vec![]),
         elevation: Some(181.0),
+        radar: Some("KLOT".into()),
     }
 }
 
@@ -1032,4 +1035,97 @@ fn the_second_week_is_kept_apart_as_a_rough_guide() {
 fn fifteen_days_are_asked_for_but_only_the_hours_in_use() {
     let url = weathadock_core::weather::open_meteo_url(41.9, -87.6);
     assert!(url.contains("&forecast_days=15&forecast_hours=72&"), "{url}");
+}
+
+#[test]
+fn the_second_week_shows_how_far_the_runs_spread() {
+    let mut s = state(Some(&nws(NOW)), Some(&open_meteo(NOW)), NOW);
+    s["outlook"] = json!([{ "date": "2026-11-26", "high": 60, "low": 40 }, { "date": "2026-12-01", "high": 61, "low": 41 }]);
+    let day = NOW / 86_400_000 * 86_400 + 6 * 3600; // midnight in Chicago
+    let mut daily = json!({ "time": (0..15).map(|i| day + i * 86_400).collect::<Vec<_>>() });
+    for run in 0..51 {
+        let name = |v: &str| if run == 0 { v.to_string() } else { format!("{v}_member{run:02}") };
+        daily[name("temperature_2m_max")] = json!(vec![30.0 + run as f64; 15]);
+        daily[name("temperature_2m_min")] = json!(vec![Some(10.0 + run as f64); 9]); // the last days are missing
+    }
+    let spread = read_spread(&json!({ "utc_offset_seconds": -21600, "daily": daily }), NOW).unwrap();
+    let t = with_spread(&s, &spread, NOW);
+    assert_eq!(t["outlook"][0], json!({ "date": "2026-11-26", "high": 55, "low": 35, "highRange": [35, 75], "lowRange": [15, 55] }));
+    assert_eq!(t["outlook"][1], s["outlook"][1], "a day the ensemble does not reach stays as it is");
+    assert!(!spread_due(&t, NOW + 5 * HOUR) && spread_due(&t, NOW + 6 * HOUR) && spread_due(&s, NOW));
+    assert_eq!(with_spread(&s, &spread, NOW + 40 * HOUR), s, "an old spread is not shown");
+    assert_eq!(read_spread(&json!({ "daily": { "time": [day], "temperature_2m_max": [50.0], "temperature_2m_min": [30.0] } }), NOW), None, "one run is no spread");
+    assert_eq!(read_spread(&json!({ "error": true }), NOW), None);
+}
+
+// ---------------------------------------------------------------- notices
+
+#[test]
+fn warnings_only_and_quiet_hours() {
+    let a = |id: &str, event: &str| json!({ "id": id, "event": event, "severity": "Severe", "replaces": [] });
+    let all = [a("1", "Tornado Warning"), a("2", "Wind Advisory"), a("3", "Winter Storm Watch")];
+    let ids = |l: &[Value]| l.iter().map(|a| a["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    // Warnings only: the rest counts as seen, so switching back does not bring a burst.
+    let (news, seen) = alerts_to_tell(&all, &[], 3, true, false);
+    assert_eq!((ids(&news), seen.len()), (vec!["1".to_string()], 3));
+    // At night the warning comes through, the others in the morning.
+    let (news, seen) = alerts_to_tell(&all, &[], 3, false, true);
+    assert_eq!((ids(&news), seen.len()), (vec!["1".to_string()], 1));
+    assert_eq!(ids(&alerts_to_tell(&all, &seen, 3, false, false).0), ["2", "3"]);
+}
+
+#[test]
+fn rain_is_announced_just_before_it_starts() {
+    let s = |start: i64, certainty: &str| json!({ "updatedAt": local_iso(NOW - 5 * MIN), "utcOffset": -21600, "nextPrecip": {
+        "kind": "rain", "certainty": certainty, "startsAt": local_iso(start), "endsAt": local_iso(start + 2 * HOUR) } });
+    let (title, text) = rain_notice(&s(NOW + 15 * MIN, "timed"), "Springfield, IL", NOW).unwrap();
+    assert_eq!(title, "Rain in 15 min");
+    assert!(text.starts_with("Around ") && text.contains(", until about ") && text.ends_with(" · Springfield, IL"), "{text}");
+    for (start, certainty) in [(NOW + 20 * MIN, "timed"), (NOW, "timed"), (NOW + 15 * MIN, "possible"), (NOW + 15 * MIN, "likely")] {
+        assert_eq!(rain_notice(&s(start, certainty), "", NOW), None);
+    }
+    assert_eq!(rain_notice(&s(NOW + 65 * MIN, "timed"), "", NOW + 50 * MIN), None, "from an old forecast");
+    assert_eq!(rain_notice(&json!({}), "", NOW), None);
+}
+
+// ---------------------------------------------------------------- words
+
+#[test]
+fn amounts_for_a_day() {
+    let n = |day: &str, night: &str| {
+        let mut n = nws(NOW);
+        n.daily[2]["detailedForecast"] = json!(day);
+        n.daily[3]["detailedForecast"] = json!(night);
+        state(Some(&n), None, NOW)["daily"][1]["amount"].as_str().unwrap().to_string()
+    };
+    assert_eq!(n("Snow. New snow accumulation of 1 to 3 inches possible.", "Snow. New snow accumulation of 2 to 4 inches possible."), "Snow 3–7 in");
+    assert_eq!(n("Sunny.", "Snow. New snow accumulation of around one inch possible."), "Snow 1 in");
+    assert_eq!(n("Rain. New rainfall amounts between a quarter and half of an inch possible.", ""), "Rain ¼–½ in");
+    assert_eq!(n("Rain. New rainfall amounts of less than a tenth of an inch possible.", "New snow accumulation of less than a half inch possible."), "Snow up to ½ in");
+    assert_eq!(n("Rain. New rainfall amounts between a tenth and quarter of an inch possible.", "Rain. New rainfall amounts between a tenth and quarter of an inch possible."), "Rain 0.2–½ in");
+    assert_eq!(n("Mostly sunny, with a high near 41.", "Rain. New rainfall amounts of less than a tenth of an inch possible."), "");
+}
+
+#[test]
+fn an_alert_reads_in_parts() {
+    let parts = |text: &str| {
+        let f = json!({ "properties": { "id": "a", "status": "Actual", "messageType": "Alert", "event": "Winter Storm Warning", "severity": "Severe", "ends": local_iso(NOW + HOUR), "description": text } });
+        state(Some(&NwsData { alerts: Some(vec![f]), ..nws(NOW) }), None, NOW)["alerts"][0]["parts"].clone()
+    };
+    assert_eq!(parts("* WHAT...Heavy snow. Total snow accumulations between 4 and\n8 inches.\n\n* WHERE...Portions of central Illinois.\n\n* ADDITIONAL DETAILS...Roads\nwill be slippery.\n- Snow at 2 PM.\n- Wind\nlater."),
+        json!([{ "title": "What", "lines": ["Heavy snow. Total snow accumulations between 4 and 8 inches."] }, { "title": "Where", "lines": ["Portions of central Illinois."] },
+            { "title": "Additional details", "lines": ["Roads will be slippery.", "Snow at 2 PM.", "Wind later."] }]));
+    assert_eq!(parts("At 403 PM CST, a severe thunderstorm was located\nnear Springfield.\n\nHAZARD...Tornado.\n\nSOURCE...Radar indicated rotation."),
+        json!([{ "title": "", "lines": ["At 403 PM CST, a severe thunderstorm was located near Springfield."] }, { "title": "Hazard", "lines": ["Tornado."] }, { "title": "Source", "lines": ["Radar indicated rotation."] }]));
+    assert_eq!(parts("PRIMARY THREATS INCLUDE...\n  Scattered gusts to 70 mph possible\n  A tornado or two possible")[0]["lines"], json!(["Scattered gusts to 70 mph possible", "A tornado or two possible"]));
+    assert_eq!(parts("...WIND ADVISORY IN EFFECT UNTIL 6 PM...\n\nGusts up to 45 mph... stronger near the lake."),
+        json!([{ "title": "", "lines": ["WIND ADVISORY IN EFFECT UNTIL 6 PM", "Gusts up to 45 mph... stronger near the lake."] }]));
+    assert_eq!(parts(""), json!([]));
+}
+
+#[test]
+fn the_radar_that_covers_the_place() {
+    assert_eq!(state(Some(&nws(NOW)), None, NOW)["radar"], "https://radar.weather.gov/station/KLOT/standard");
+    let odd = NwsData { radar: Some("../x".into()), ..nws(NOW) };
+    assert!(state(Some(&odd), None, NOW)["radar"].is_null());
 }

@@ -11,8 +11,10 @@ A translucent desktop weather widget for Windows 10 and 11, and the weather in t
   sky and the next 8 hours; an active alert shows there as a warning triangle and a few words.
 - **Places can take turns**: mark two or more saved places with Rotate and they alternate on the
   taskbar or in the menu bar, 10 seconds each.
-- **Click anything** to open the full window: overview, 48-hour chart, 14-day forecast, full alert
-  text, and settings.
+- **Click the taskbar strip, the tray icon or the menu bar** for a quick look: rain timing, the next
+  hours and the week. Click anywhere else and it is gone.
+- **Click anything in it, an alert, or the desktop widget** to open the full window: overview,
+  48-hour chart, 14-day forecast, full alert text, and settings.
 
 ## Install
 
@@ -31,7 +33,7 @@ The first run asks for a US zip code. No account or API key is needed.
 | Source | Used for |
 |---|---|
 | [National Weather Service](https://www.weather.gov/documentation/services-web-api) (api.weather.gov) | Current conditions measured at the nearest official station, forecast highs and lows, hourly forecast, forecast text, official alerts |
-| [Open-Meteo](https://open-meteo.com/) | Sky conditions, 15-minute precipitation timing, UV, sunrise and sunset; current conditions where no station is close by |
+| [Open-Meteo](https://open-meteo.com/) | Sky conditions, 15-minute precipitation timing, UV, sunrise and sunset, days 8 to 14; current conditions where no station is close by |
 | [Zippopotam.us](https://api.zippopotam.us/) | Zip code to coordinates (Open-Meteo geocoding as a fallback) |
 
 The temperature, humidity, wind, pressure and visibility shown for "now" are measured ones

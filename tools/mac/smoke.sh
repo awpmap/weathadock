@@ -64,7 +64,13 @@ memory "menu bar only"
 t0=$(ps -o time= -p "$(pgrep -x WeathaDock)"); sleep 20; echo "PROCESSOR time over 20 s: $t0 -> $(ps -o time= -p "$(pgrep -x WeathaDock)")"
 /tmp/menubar menu; sleep 2; shot menu
 osascript -e 'tell application "System Events" to key code 53'; sleep 1
-/tmp/menubar click; sleep 8; shot window
+# A click opens the quick look, a second one closes it, and Return leads on to the full window.
+/tmp/menubar click; sleep 5; shot quick; memory "quick look open"
+grep 'quick look:' $log || fail "A click on the weather did not open the quick look."
+/tmp/menubar click; sleep 2; shot quick-closed
+/tmp/menubar click; sleep 3
+[ "$(grep -c 'quick look: open' $log)" = 2 ] && [ "$(grep -c 'quick look: closed' $log)" = 1 ] || { grep 'quick look' $log; fail "A second click did not close the quick look, or a third did not open it."; }
+osascript -e 'tell application "System Events" to key code 36'; sleep 8; shot window
 memory "window open"
 # Command-Q closes the window and leaves the weather where it is.
 if osascript -e 'tell application "System Events" to keystroke "," using command down' -e 'delay 2'; then

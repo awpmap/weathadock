@@ -257,6 +257,7 @@
       daily.push({
         date: p.year + '-' + p.month + '-' + p.day, name: d === 0 ? 'Today' : names[wd],
         high: sc.highs[d], low: sc.lows[d], icon: sc.icons[d], condition: label(sc.icons[d], d > 0 || isDayAt(now)), precipProb: sc.pops[d],
+        amount: sc.pops[d] >= 60 ? (sc.icons[d] === 'snow' ? 'Snow 3–6 in' : d ? 'Rain ¼–½ in' : 'Rain ½–1 in') : '',
         nightIcon: sc.icons[Math.min(6, d + (sc.pops[d] > 50 ? 0 : 1))] === 'wind' ? 'clear' : sc.icons[d], dayPart: d === 0 && !isDayAt(now) ? false : undefined,
         dayText: d === 0 && !isDayAt(now) ? '' : (d === 0 ? sc.summary : dayText(sc.icons[d], sc.highs[d], sc.winds[d])),
         nightText: d === 0 && !isDayAt(now) ? sc.summary : nightText(sc.icons[Math.min(6, d + (sc.pops[d] > 50 ? 0 : 1))] === 'wind' ? 'clear' : sc.icons[d], sc.lows[d], sc.winds[d].replace(/, with gusts.*$/, '')),
@@ -272,6 +273,7 @@
         date: fp.year + '-' + fp.month + '-' + fp.day, name: names[new Date(Date.UTC(+fp.year, +fp.month - 1, +fp.day)).getUTCDay()],
         high: sc.highs[(f * 3) % 7] + f % 4, low: sc.lows[(f * 3) % 7] - f % 3, icon: fi, condition: label(fi, true), precipProb: sc.pops[(f * 3) % 7]
       });
+      if (params.get('spread') !== '0') { var o = outlook[f - 7], w = 3 + (f - 7); o.highRange = [o.high - w, o.high + w + 1]; o.lowRange = [o.low - w, o.low + w - 1]; }
     }
 
     var q0 = Math.floor(now / (15 * MIN)) * 15 * MIN;
@@ -301,7 +303,7 @@
       alerts: sc.alerts.map(function (a) {
         return {
           id: a.id, event: a.event, severity: a.severity, urgency: a.urgency, certainty: a.certainty, headline: a.headline,
-          description: a.description, instruction: a.instruction, onset: iso(now + a.on * MIN), ends: iso(now + a.end * MIN),
+          description: a.description, parts: parts(a.description), instruction: a.instruction, onset: iso(now + a.on * MIN), ends: iso(now + a.end * MIN),
           expires: iso(now + a.exp * MIN), sender: a.sender, areaDesc: a.areaDesc, amount: a.amount || ''
         };
       })
@@ -314,6 +316,17 @@
   /* the second, third... place shows a different scenario so switching is visible */
   var ALT = { 'clear-day': 'rain-soon', 'rain-soon': 'clear-day', 'snow-night': 'clear-day', 'severe-alert': 'rain-soon' };
   function scenarioFor(zip) { return places.length && zip !== places[0].zip && ALT[scenario] ? ALT[scenario] : scenario; }
+  /* an alert's text in parts, much as alert_parts in crates/core does it */
+  function parts(text) {
+    var out = [];
+    text.split(/\n\s*\n/).forEach(function (para) {
+      var m = /^\s*(?:\* )?([A-Z][A-Z \/&]{1,39})\.\.\.([\s\S]*)$/.exec(para), body = (m ? m[2] : para.replace(/^\s*\* /, '')).replace(/\s*\n\s*/g, ' ').replace(/^\.+|\.{2,}$/g, '').trim();
+      if (m) out.push({ title: m[1][0] + m[1].slice(1).toLowerCase(), lines: [] });
+      else if (!out.length) out.push({ title: '', lines: [] });
+      if (body) out[out.length - 1].lines.push(body);
+    });
+    return out;
+  }
   function withStale(st) {
     if (params.get('stale') === '1' && st.status === 'ok') {
       st.stale = true;
@@ -383,7 +396,7 @@
     glass: gp === 'clear' || gp === 'frosted' ? gp : 'none',
     layout: startPreset ? startPreset.id : 'full',
     widget: startPreset ? clone(startPreset.widget) : null,
-    taskbar: { condition: true, highLow: true, hint: true, hours: Number(params.get('hours') || 8) }, coveredMode: 'tray', placement: params.get('placement') === 'taskbar' ? 'taskbar' : 'desktop', showWidget: true, launchAtLogin: true, alertNotifications: true, refreshMinutes: 10,
+    taskbar: { condition: true, highLow: true, hint: true, hours: Number(params.get('hours') || 8) }, coveredMode: 'tray', placement: params.get('placement') === 'taskbar' ? 'taskbar' : 'desktop', showWidget: true, launchAtLogin: true, alertNotifications: true, alertLevel: 'all', rainNotices: params.get('quiet') === '1', quietHours: { on: params.get('quiet') === '1', from: 22, to: 7 }, refreshMinutes: 10,
     rotate: params.get('rotate') === '1' ? ['62701', '80202'] : [],
     lockPosition: params.get('lock') === '1', snapToEdges: true, widgetOnTop: false, widgetOpacity: 100
   };
@@ -517,6 +530,7 @@
     onBar: function (cb) { stateCbs.push(function (s) { cb(bar(s)); }); },
     getNoticesBlocked: function () { return later(params.get('blocked') === '1', 20); },
     onNoticesBlocked: function () {},
+    openRadar: function () { window.__radar = (window.__radar || 0) + 1; log('openRadar'); },
     openNoticeSettings: function () { log('openNoticeSettings'); },
     getDock: function () { return Promise.resolve({ room: Number(params.get('room') || 0), light: params.get('bar') === 'light' }); },
     onDock: function () {},

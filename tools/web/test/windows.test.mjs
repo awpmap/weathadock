@@ -46,7 +46,41 @@ test("the strip says when alerts were not checked, and a click leads to them", a
   await page.locator(".p-hint").click();
   assert.equal(await page.evaluate(() => window.__lastOpenDetail), "alerts");
   await page.locator(".pill > .d-tx").click();
-  assert.equal(await page.evaluate(() => window.__lastOpenDetail), "daily", "the high and low lead to the days ahead");
+  assert.equal(await page.evaluate(() => window.__lastOpenDetail), "overview", "anything else opens the quick look");
+  await done(page);
+});
+
+test("the quick look holds the alert, the week and the way to the full window, and reports its height", async () => {
+  const page = await open("quick.html?scenario=severe-alert", { width: 360, height: 700 });
+  await page.locator(".wv-day, [data-open=daily]").first().waitFor();
+  const opened = () => page.evaluate(() => window.__lastOpenDetail);
+  await page.locator("[data-open=alerts]").first().click();
+  assert.equal(await opened(), "alerts");
+  await page.locator("#open").click();
+  assert.equal(await opened(), "daily");
+  assert.match(await text(page, "#open"), /14-day forecast/);
+  await page.evaluate(() => { document.activeElement.blur(); });
+  await page.keyboard.press("Enter");
+  assert.equal(await opened(), "overview");
+  const [asked, shown] = await page.evaluate(async () => {
+    let last; window.sky.setContentSize = (w, h) => { last = [w, h]; };
+    window.sky.windowControl = (a) => { window.__closed = a; };
+    document.getElementById("gaps").hidden = false; document.getElementById("gaps").textContent = "A source is missing.";
+    await new Promise((r) => setTimeout(r, 200));
+    const b = document.getElementById("quick").getBoundingClientRect();
+    return [last, [Math.ceil(b.width), Math.ceil(b.height)]];
+  });
+  assert.deepEqual(asked, shown);
+  await page.keyboard.press("Escape");
+  assert.equal(await page.evaluate(() => window.__closed), "close");
+  await done(page);
+});
+
+test("the quick look without weather leads to the full window", async () => {
+  const page = await open("quick.html?scenario=error", { width: 360, height: 400 });
+  await page.locator("#open").click();
+  assert.equal(await page.evaluate(() => window.__lastOpenDetail), "overview");
+  assert.match(await text(page, "#open"), /Open WeathaDock/);
   await done(page);
 });
 
@@ -108,5 +142,44 @@ test("days 8 to 14 stand apart as a rough guide, and the week comes first on the
   await page.goto("http://app.test/detail.html?scenario=rain-soon");
   await page.locator("#sec-overview .card").first().waitFor();
   assert.match(await text(page, "#sec-overview .card"), /^This week\s+14-day forecast/);
+  await done(page);
+});
+
+test("days 8 to 14 give a range where the ensemble is known, and a day says how much will fall", async () => {
+  const page = await open("detail.html?scenario=snow-night&section=daily");
+  await page.locator(".dy.is-far").waitFor();
+  assert.match(await text(page, ".dy.is-far .dy-hi"), /^-?\d+–-?\d+°$/);
+  assert.equal(await text(page, ".dy .dy-c small"), "Snow 3–6 in");
+  await page.goto("http://app.test/detail.html?scenario=snow-night&section=daily&spread=0");
+  await page.locator(".dy.is-far").waitFor();
+  assert.match(await text(page, ".dy.is-far .dy-hi"), /^-?\d+°$/);
+  await done(page);
+});
+
+test("an alert reads under headings, and the radar is one click away", async () => {
+  const page = await open("detail.html?scenario=severe-alert&section=alerts");
+  await page.locator(".al-body h3").first().waitFor();
+  assert.deepEqual(await page.locator(".al").first().locator(".al-body h3").allInnerTexts(), ["Hazard", "Source", "Impact"]);
+  await page.locator("#sec-alerts [data-radar]").click();
+  await page.goto("http://app.test/quick.html?scenario=rain-soon");
+  await page.locator("#radar").click();
+  assert.equal(await page.evaluate(() => window.__radar), 1);
+  await done(page);
+});
+
+test("the notification choices", async () => {
+  const page = await open("detail.html?scenario=clear-day&section=settings");
+  const saved = () => page.evaluate(() => window.sky.getSettings());
+  await page.locator('[data-seg=alertLevel] [data-val=warnings]').click();
+  await page.locator("[data-set=rainNotices]").click();
+  assert.ok(await page.locator("#quiet-from").isHidden());
+  await page.locator("#quiet-on").click();
+  await page.locator("#quiet-from").selectOption("23");
+  const s = await saved();
+  assert.deepEqual([s.alertLevel, s.rainNotices, s.quietHours], ["warnings", true, { on: true, from: 23, to: 7 }]);
+  await page.locator("[data-set=alertNotifications]").click();
+  assert.ok(await page.locator("#alert-level").isHidden() && await page.locator("#quiet-row").isVisible());
+  await page.locator("[data-set=rainNotices]").click();
+  assert.ok(await page.locator("#quiet-row").isHidden());
   await done(page);
 });

@@ -45,6 +45,7 @@ fn builds_the_recorded_states() {
             hourly: n["hourly"].as_array().unwrap().clone(),
             alerts: Some(n["alerts"].as_array().unwrap().clone()),
             elevation: None,
+            radar: None,
         });
         let om = (!case["om"].is_null()).then(|| &case["om"]);
         let previous = json!({ "alerts": case["previousAlerts"] });

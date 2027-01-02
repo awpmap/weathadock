@@ -20,8 +20,6 @@ use tauri::menu::{CheckMenuItemBuilder, Menu, MenuBuilder, MenuItemBuilder, Subm
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry};
 use tauri_plugin_autostart::ManagerExt as _;
-#[cfg(not(target_os = "macos"))]
-use tauri_plugin_notification::NotificationExt as _;
 use weathadock_core::{bar, settings, weather};
 
 use net::{chrono_now_ms as now_ms, Net};
@@ -71,9 +69,12 @@ struct Shared {
     others_lock: tokio::sync::Mutex<()>,
     /// One change at a time to the record of announced alerts.
     announcing: Mutex<()>,
+    /// When rain or snow was last announced for a place (by zip).
+    rain_told: Mutex<HashMap<String, i64>>,
     /// Room for the docked taskbar strip in logical px (0 when it cannot dock), and whether the taskbar is light.
     dock: Mutex<(u32, bool)>,
     pending_section: Mutex<Option<String>>,
+    quick: Mutex<Quick>,
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     covered: Mutex<Covered>,
     quitting: AtomicBool,
@@ -532,6 +533,7 @@ fn start_scheduler(app: &AppHandle) {
             tokio::time::sleep(Duration::from_secs(20)).await;
             let Some(loc) = active_location(&app) else { continue };
             present(&app);
+            notify_rain(&app);
             let st = shared(&app);
             let failed = st.failure.lock().unwrap().is_some();
             let wait = if failed {
@@ -555,17 +557,67 @@ fn start_scheduler(app: &AppHandle) {
     });
 }
 
-/// Show a notification. `id` and `zip` say which alert and place it is about.
+/// Show a notification. `id` names it, and a click opens the place `zip`: on its alerts, or on the
+/// hours ahead for one about rain.
 fn notify(app: &AppHandle, id: &str, zip: &str, title: &str, body: &str) {
     #[cfg(target_os = "macos")]
     {
         let _ = app;
         macos::notify(id, zip, title, body);
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
     {
-        let _ = (id, zip);
-        let _ = app.notification().builder().title(title).body(body).show();
+        use tauri_winrt_notification::Toast;
+        let (handle, id, zip) = (app.clone(), id.to_string(), zip.to_string());
+        let toast = Toast::new(&app.config().identifier).title(title).text1(body).on_activated(move |_| {
+            notice_clicked(&handle, &id, &zip);
+            Ok(())
+        });
+        if let Err(e) = toast.show() {
+            trace(format!("notification not shown: {e}"));
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let _ = (app, id, zip, title, body);
+}
+
+/// A click on a notification.
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+fn notice_clicked(app: &AppHandle, id: &str, zip: &str) {
+    open_place(app, Some(zip.to_string()), if id.starts_with(RAIN_ID) { "hourly" } else { "alerts" });
+}
+
+/// What the ids of the notifications about rain start with.
+const RAIN_ID: &str = "rain-";
+
+/// Whether these are the person's quiet hours.
+fn quiet(app: &AppHandle) -> bool {
+    use chrono::Timelike as _;
+    settings::quiet_at(&settings_snapshot(app), chrono::Local::now().hour())
+}
+
+/// Announce rain or snow about to start at a place being shown, if the person asked for that.
+fn notify_rain(app: &AppHandle) {
+    if !flag(app, "rainNotices") || quiet(app) {
+        return;
+    }
+    let st = shared(app);
+    let mut places = rotating(app);
+    if let Some(here) = active_location(app).filter(|l| !places.iter().any(|p| p["zip"] == l["zip"])) {
+        places.push(here);
+    }
+    for loc in places {
+        let Some(zip) = loc["zip"].as_str() else { continue };
+        let Some(state) = st.cache.lock().unwrap().get(zip).cloned() else { continue };
+        let now = now_ms();
+        if st.rain_told.lock().unwrap().get(zip).is_some_and(|at| (0..weather::RAIN_NOTICE_REST_MS).contains(&(now - at))) {
+            continue;
+        }
+        let state = weather::advance(&state, now).unwrap_or(state);
+        if let Some((title, body)) = weather::rain_notice(&state, &place_label(&loc), now) {
+            st.rain_told.lock().unwrap().insert(zip.to_string(), now);
+            notify(app, &format!("{RAIN_ID}{zip}-{now}"), zip, &title, &body);
+        }
     }
 }
 
@@ -577,7 +629,8 @@ fn notify_alerts(app: &AppHandle, loc: &Value, state: &Value) {
     let seen: Vec<Value> = setting(app, "notifiedAlerts").as_array().cloned().unwrap_or_default();
     // Three notifications at a time at most; more news waits for the next check.
     let on = flag(app, "alertNotifications");
-    let (news, record) = weather::alerts_to_announce(&alerts, &seen, if on { 3 } else { usize::MAX });
+    let warnings_only = setting(app, "alertLevel") == "warnings";
+    let (news, record) = weather::alerts_to_tell(&alerts, &seen, if on { 3 } else { usize::MAX }, warnings_only, on && quiet(app));
     if record != seen {
         store(app, |d| d["notifiedAlerts"] = json!(record));
     }
@@ -790,8 +843,9 @@ fn create_tray(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| on_menu(app, event.id().as_ref()))
         .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
-                open_shown(tray.app_handle(), "overview");
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, rect, .. } = event {
+                let (at, size) = (rect.position.to_physical::<i32>(1.0), rect.size.to_physical::<i32>(1.0));
+                toggle_quick(tray.app_handle(), (at.x, at.y, size.width, size.height));
             }
         });
     if !MAC {
@@ -1059,8 +1113,170 @@ fn set_pill_visible(app: &AppHandle, visible: bool) {
 
 /// Open the main window on the place the menu bar or the taskbar strip is showing.
 fn open_shown(app: &AppHandle, section: &str) {
-    let zip = if rotating(app).is_empty() { None } else { shared(app).bar.lock().unwrap().0.clone() };
-    open_place(app, zip, section);
+    open_place(app, shown_place(app), section);
+}
+
+fn shown_place(app: &AppHandle) -> Option<String> {
+    if rotating(app).is_empty() { None } else { shared(app).bar.lock().unwrap().0.clone() }
+}
+
+// The quick-look panel: what a click on the strip, the tray icon or the menu bar item opens. The
+// full window is one more click away.
+
+/// What the panel stands beside (x, y, width, height in physical px), and where it is in its life.
+#[derive(Default)]
+struct Quick {
+    beside: (i32, i32, i32, i32),
+    open: bool,
+    /// Counts the openings, so that a page left unused for a while can be told from one in use.
+    uses: u64,
+    closed: Option<std::time::Instant>,
+}
+
+/// How long the closed panel's page is kept for the next click before its memory is given back.
+const QUICK_KEPT: Duration = Duration::from_secs(120);
+
+fn toggle_quick(app: &AppHandle, beside: (i32, i32, i32, i32)) {
+    if active_location(app).is_none() {
+        return open_setup(app);
+    }
+    let st = shared(app);
+    {
+        let mut q = st.quick.lock().unwrap();
+        // A click beside the panel has already closed it when that took the focus from it.
+        if !q.open && q.closed.is_some_and(|at| at.elapsed() < Duration::from_millis(400)) {
+            q.closed = None;
+            return;
+        }
+        if !q.open {
+            q.beside = beside;
+            q.uses += 1;
+        }
+        q.open = !q.open;
+        if q.open {
+            drop(q);
+            return off_main(app, open_quick_now);
+        }
+    }
+    hide_quick(app, true);
+}
+
+fn open_quick_now(app: &AppHandle) {
+    if let Some(zip) = shown_place(app).filter(|zip| active_zip(app).as_ref() != Some(zip)) {
+        set_active(app, &zip);
+    }
+    if updated_ms(&shared(app).weather.lock().unwrap()).map_or(true, |at| now_ms() - at > 60_000) {
+        spawn_refresh(app, false);
+    }
+    if window(app, "quick").is_some() {
+        return show_quick(app);
+    }
+    let builder = WebviewWindowBuilder::new(app, "quick", page(app, "quick.html"))
+        .title("WeathaDock quick look")
+        .inner_size(360.0, 560.0)
+        .resizable(false)
+        .maximizable(false)
+        .minimizable(false)
+        .skip_taskbar(true)
+        .always_on_top(true)
+        .visible_on_all_workspaces(true)
+        .visible(false)
+        .background_color(tauri::window::Color(20, 26, 38, 255))
+        .initialization_script(BRIDGE)
+        .additional_browser_args(BROWSER_ARGS);
+    let Ok(w) = framed(builder).build() else { return };
+    #[cfg(target_os = "macos")]
+    macos::hide_window_buttons(&w);
+    let handle = app.clone();
+    w.on_window_event(move |event| match event {
+        tauri::WindowEvent::Focused(false) => {
+            // Focus moves about while the panel and its page come up: see where it ends.
+            let app = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(120)).await;
+                if window(&app, "quick").is_some_and(|w| !has_focus(&w)) {
+                    close_quick(&app);
+                }
+            });
+        }
+        tauri::WindowEvent::CloseRequested { api, .. } => {
+            api.prevent_close();
+            close_quick(&handle);
+        }
+        _ => {}
+    });
+    // The page shows the panel when it knows its height; should it not get that far, show it anyway.
+    std::thread::sleep(Duration::from_millis(1500));
+    if !w.is_visible().unwrap_or(true) {
+        show_quick(app);
+    }
+}
+
+fn has_focus(w: &WebviewWindow) -> bool {
+    #[cfg(windows)]
+    if let Some(h) = win32::handle_of(w) {
+        return win32::is_foreground(h);
+    }
+    w.is_focused().unwrap_or(false)
+}
+
+/// Put the panel beside what was clicked, inside the screen, and bring it up.
+fn show_quick(app: &AppHandle) {
+    let Some(w) = window(app, "quick") else { return };
+    let st = shared(app);
+    let (x, y, width, height) = {
+        let q = st.quick.lock().unwrap();
+        if !q.open {
+            return;
+        }
+        q.beside
+    };
+    let asked = st.sizes.lock().unwrap().get("quick").copied(); // the window may take a moment to get there
+    let Some(size) = asked.or_else(|| w.inner_size().ok().map(|s| (s.width, s.height))) else { return };
+    let (ax, ay, aw, ah, scale) = work_area(app, Some((x + width / 2, y + height / 2)));
+    let (at_x, at_y) = bar::beside((x, y, width, height), (size.0 as i32, size.1 as i32), (ax, ay, aw, ah), (8.0 * scale) as i32);
+    let _ = w.set_position(PhysicalPosition::new(at_x, at_y));
+    if !w.is_visible().unwrap_or(false) {
+        let _ = w.show();
+        let _ = w.set_focus();
+        trace("quick look: open".into());
+    }
+    trace(format!("quick look: {}x{} at {at_x},{at_y} beside {x},{y} {width}x{height}", size.0, size.1));
+}
+
+fn close_quick(app: &AppHandle) {
+    let st = shared(app);
+    {
+        let mut q = st.quick.lock().unwrap();
+        if !q.open {
+            return;
+        }
+        q.open = false;
+        q.closed = Some(std::time::Instant::now());
+    }
+    hide_quick(app, true);
+}
+
+/// `back`: the app that was in front before gets the keyboard and the menu bar back.
+fn hide_quick(app: &AppHandle, back: bool) {
+    let Some(w) = window(app, "quick") else { return };
+    let _ = w.hide();
+    trace("quick look: closed".into());
+    #[cfg(not(target_os = "macos"))]
+    let _ = back; // Windows sees to that itself
+    #[cfg(target_os = "macos")]
+    if back && !["detail", "setup"].iter().any(|l| window(app, l).is_some_and(|w| w.is_visible().unwrap_or(false))) {
+        let _ = app.hide();
+    }
+    let uses = shared(app).quick.lock().unwrap().uses;
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(QUICK_KEPT).await;
+        let unused = shared(&app).quick.lock().is_ok_and(|q| !q.open && q.uses == uses);
+        if let (true, Some(w)) = (unused, window(&app, "quick")) {
+            let _ = w.destroy();
+        }
+    });
 }
 
 /// Open the main window on a saved place, or on the selected one.
@@ -1319,7 +1535,7 @@ fn apply_settings(app: &AppHandle, patch: &Value) {
         present_bar(app);
     }
     #[cfg(target_os = "macos")]
-    if changed("alertNotifications") && flag(app, "alertNotifications") {
+    if (changed("alertNotifications") && flag(app, "alertNotifications")) || (changed("rainNotices") && flag(app, "rainNotices")) {
         macos::ask_to_notify();
     }
     if changed("glass") {
@@ -1489,10 +1705,22 @@ async fn refresh_now(app: AppHandle) {
 #[tauri::command]
 fn open_detail_cmd(app: AppHandle, window: WebviewWindow, section: Option<String>) {
     let section = section.as_deref().unwrap_or("overview");
-    if window.label() == "pill" {
-        open_shown(&app, section);
-    } else {
-        open_detail(&app, section);
+    match window.label() {
+        // An alert is read in full; everything else on the strip opens the quick look.
+        "pill" if section != "alerts" => {
+            let (Ok(at), Ok(size)) = (window.outer_position(), window.outer_size()) else { return };
+            toggle_quick(&app, (at.x, at.y, size.width as i32, size.height as i32));
+        }
+        "pill" => {
+            close_quick(&app);
+            open_shown(&app, section);
+        }
+        "quick" => {
+            shared(&app).quick.lock().unwrap().open = false;
+            hide_quick(&app, false);
+            open_detail(&app, section);
+        }
+        _ => open_detail(&app, section),
     }
 }
 
@@ -1507,6 +1735,9 @@ fn take_pending_section(app: AppHandle, window: WebviewWindow) -> Option<String>
 #[tauri::command]
 fn window_control(app: AppHandle, window: WebviewWindow, action: String) {
     let label = window.label().to_string();
+    if label == "quick" && action == "close" {
+        return close_quick(&app);
+    }
     if label != "detail" && label != "setup" {
         return;
     }
@@ -1615,6 +1846,15 @@ fn set_content_size(app: AppHandle, window: WebviewWindow, width: f64, height: f
             st.sizes.lock().unwrap().insert("pill".into(), (width, previous.1));
             place_pill(&app);
         }
+        "quick" => {
+            let beside = st.quick.lock().unwrap().beside;
+            let (_, _, _, room, _) = work_area(&app, Some((beside.0, beside.1)));
+            let most = (room as f64 / scale - 16.0).max(200.0);
+            let next = (px(width, 300.0, 420.0), px(height, 60.0, most));
+            st.sizes.lock().unwrap().insert("quick".into(), next);
+            let _ = window.set_size(PhysicalSize::new(next.0, next.1));
+            show_quick(&app);
+        }
         _ => {}
     }
 }
@@ -1687,6 +1927,22 @@ fn get_notices_blocked() -> bool {
     false
 }
 
+/// Open the Weather Service's radar page for the selected place in the browser. The address comes
+/// from the forecast and not from the page that asks.
+#[tauri::command]
+fn open_radar(app: AppHandle, window: WebviewWindow) {
+    let url = shared(&app).weather.lock().unwrap()["radar"].as_str().unwrap_or("https://radar.weather.gov/").to_string();
+    if window.label() == "quick" {
+        close_quick(&app);
+    }
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("/usr/bin/open").arg(&url).spawn();
+    #[cfg(windows)]
+    win32::open_in_browser(&url);
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let _ = url;
+}
+
 /// Open the system's own notification settings.
 #[tauri::command]
 fn open_notice_settings() {
@@ -1740,8 +1996,6 @@ fn main() {
         }
     }
     let builder = tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| open_detail(app, "overview")));
-    #[cfg(not(target_os = "macos"))]
-    let builder = builder.plugin(tauri_plugin_notification::init());
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut app = builder
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
@@ -1749,7 +2003,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_state, get_settings, set_settings, get_locations, lookup_zip, add_location, remove_location,
             set_active_location, complete_setup, refresh_now, open_detail_cmd, take_pending_section, window_control,
-            window_drag, move_by, drag_end, set_content_size, set_tray_icon, show_context_menu, get_bar, get_notices_blocked, open_notice_settings, get_dock, get_update_state,
+            window_drag, move_by, drag_end, set_content_size, set_tray_icon, show_context_menu, get_bar, get_notices_blocked, open_notice_settings, open_radar, get_dock, get_update_state,
             check_for_updates, install_update, quit_cmd
         ])
         .setup(|app| {
@@ -1783,9 +2037,11 @@ fn main() {
                 others: Mutex::new(HashMap::new()),
                 others_lock: tokio::sync::Mutex::new(()),
                 announcing: Mutex::new(()),
+                rain_told: Mutex::default(),
                 dock: Mutex::new((0, false)),
                 started: std::time::Instant::now(),
                 pending_section: Mutex::new(None),
+                quick: Mutex::new(Quick::default()),
                 covered: Mutex::new(Covered::default()),
                 quitting: AtomicBool::new(false),
             });

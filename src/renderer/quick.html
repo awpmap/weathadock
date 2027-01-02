@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost">
+<title>WeathaDock</title>
+<script src="boot.js"></script>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="widget-view.css">
+<link rel="stylesheet" href="quick.css">
+</head>
+<body>
+<div id="quick">
+  <p id="gaps" hidden></p>
+  <main id="root" class="wv"></main>
+  <div id="foot"><button id="open" type="button"></button><button id="radar" type="button" title="Opens radar.weather.gov in your browser" hidden></button></div>
+</div>
+<script src="presets.js"></script>
+<script src="icons.js"></script>
+<script src="common.js"></script>
+<script src="widget-view.js"></script>
+<script src="quick.js"></script>
+</body>
+</html>

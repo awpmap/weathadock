@@ -162,6 +162,27 @@
             <div class="set-tx"><div class="set-name">Alert notifications</div><div class="set-sub">Notify me when the National Weather Service issues a new alert for a place you’re showing.</div><div class="set-sub is-bad" id="notices-off" hidden>macOS is blocking them. <button class="link set-link" id="notices-open" type="button">Allow notifications</button></div></div>
             <button class="switch" role="switch" data-set="alertNotifications" aria-label="Alert notifications"></button>
           </div>
+          <div class="set-row" id="alert-level">
+            <span class="set-ic"></span>
+            <div class="set-tx"><div class="set-name">Notify me about</div><div class="set-sub">A warning means act now. Watches, advisories and statements are less urgent.</div></div>
+            <div class="seg" role="radiogroup" aria-label="Which alerts to notify about" data-seg="alertLevel">
+              <button role="radio" data-val="all">Every alert</button>
+              <button role="radio" data-val="warnings">Warnings only</button>
+            </div>
+          </div>
+          <div class="set-row">
+            <span class="set-ic" data-gl="umbrella"></span>
+            <div class="set-tx"><div class="set-name">Rain and snow notifications</div><div class="set-sub">About 15 minutes before it starts at a place you’re showing.</div></div>
+            <button class="switch" role="switch" data-set="rainNotices" aria-label="Rain and snow notifications"></button>
+          </div>
+          <div class="set-row" id="quiet-row">
+            <span class="set-ic" data-gl="moon"></span>
+            <div class="set-tx"><div class="set-name">Quiet hours</div><div class="set-sub">Only warnings come through. Other alerts wait until the quiet hours end.</div></div>
+            <div class="set-ctl">
+              <span class="quiet-times" id="quiet-times" hidden><select class="field" id="quiet-from" aria-label="Quiet hours start"></select>to<select class="field" id="quiet-to" aria-label="Quiet hours end"></select></span>
+              <button class="switch" role="switch" id="quiet-on" aria-label="Quiet hours"></button>
+            </div>
+          </div>
           <div class="set-row">
             <span class="set-ic" data-gl="rocket"></span>
             <div class="set-tx"><div class="set-name" data-win-only>Start with Windows</div><div class="set-sub" data-win-only>Open WeathaDock quietly when you sign in. It can also be turned off in Task Manager under Startup apps.</div><div class="set-name" data-mac-only>Open at login</div><div class="set-sub" data-mac-only>Open WeathaDock quietly when you log in to your Mac.</div></div>

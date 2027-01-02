@@ -311,6 +311,30 @@ jobs:
           "STRIP after its menu closed: $afterMenu"
           if ($menu -eq 'none') { Write-Error "Right-clicking the docked strip opened no menu."; exit 1 }
           if ($afterMenu -notmatch '\d on top; ') { Write-Error "After its menu closed, the docked strip was not back on top."; exit 1 }
+          # A left click on the temperature opens the quick look above the strip; a click elsewhere closes it.
+          function Find-Quick { [regex]::Match([Smoke.Win]::Visible($dock.Id, 200), '(\d+)x(\d+) at (-?\d+),(-?\d+) on top').Value }
+          $before = Find-Quick
+          [Smoke.Menu]::SetCursorPos([int]$c[0], [int]$c[1]) | Out-Null
+          Start-Sleep -Milliseconds 500
+          [Smoke.Menu]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+          [Smoke.Menu]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+          Start-Sleep -Seconds 6
+          $quick = Find-Quick
+          $shotQ = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($shotQ).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $shotQ.Save("smoke/quick.jpg", $jpeg, $q)
+          Write-Output "SCREENSHOT7-BEGIN"
+          [Convert]::ToBase64String([IO.File]::ReadAllBytes("smoke/quick.jpg")) -split '(.{4000})' | Where-Object { $_ }
+          Write-Output "SCREENSHOT7-END"
+          [Smoke.Menu]::SetCursorPos([int]($b.Width - 200), 120) | Out-Null
+          Start-Sleep -Milliseconds 300
+          [Smoke.Menu]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+          [Smoke.Menu]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+          Start-Sleep -Seconds 2
+          $gone = Find-Quick
+          "QUICK LOOK before: '$before' clicked: '$quick' after a click elsewhere: '$gone'"
+          if ($before -or -not $quick) { Write-Error "Clicking the strip did not open the quick look."; exit 1 }
+          if ($gone) { Write-Error "The quick look stayed open after a click elsewhere."; exit 1 }
           # A borderless window that fills the screen, like a game: the strip must get out of the way, then return.
           @'
           Add-Type -AssemblyName System.Windows.Forms

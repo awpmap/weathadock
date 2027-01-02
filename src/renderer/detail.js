@@ -140,7 +140,7 @@
     syncRefresh();
     var n = $('notice');
     /* part of the forecast is missing, or the alerts are: said on every page, not only in Settings */
-    var gaps = s && s.current && !s.stale ? [s.error || '', s.sources && s.sources.alerts === false ? 'Weather alerts couldn\u2019t be checked.' : ''].filter(Boolean).join(' ') : '';
+    var gaps = U.gaps(s);
     if (gaps) { n.hidden = false; n.innerHTML = I.gl('info') + '<span>' + esc(gaps) + '</span>'; }
     else if (s && s.stale && s.current) { n.hidden = false; n.innerHTML = I.gl('offline') + '<span>' + esc(s.error || 'Couldn\u2019t refresh the forecast.') + ' Last updated ' + esc(U.when(s.updatedAt, tz())) + '.</span>'; }
     else n.hidden = true;
@@ -175,13 +175,18 @@
   function rangeBar(d, lo, hi, cur) {
     if (d.low == null || d.high == null) return '<span class="range"></span>';
     var span = Math.max(1, hi - lo);
-    var html = '<i style="left:' + (((d.low - lo) / span) * 100).toFixed(1) + '%;right:' + (((hi - d.high) / span) * 100).toFixed(1) + '%;background:linear-gradient(90deg,' + U.tempColor(d.low) + ',' + U.tempColor(d.high) + ')"></i>';
+    var at = function (a, b) { return 'left:' + (((a - lo) / span) * 100).toFixed(1) + '%;right:' + (((hi - b) / span) * 100).toFixed(1) + '%'; };
+    /* how far it may go either way, behind the middle of the runs */
+    var html = (d.lowRange && d.highRange ? '<em style="' + at(d.lowRange[0], d.highRange[1]) + '"></em>' : '') + '<i style="' + at(d.low, d.high) + ';background:linear-gradient(90deg,' + U.tempColor(d.low) + ',' + U.tempColor(d.high) + ')"></i>';
     if (cur != null) html += '<b style="left:' + (Math.max(0, Math.min(1, (cur - lo) / span)) * 100).toFixed(1) + '%"></b>';
     return '<span class="range">' + html + '</span>';
   }
   function weekRange(ds, cur) {
     var lo = Infinity, hi = -Infinity;
-    ds.forEach(function (d) { if (d.low != null) lo = Math.min(lo, d.low); if (d.high != null) hi = Math.max(hi, d.high); });
+    ds.forEach(function (d) {
+      if (d.low != null) lo = Math.min(lo, d.lowRange ? d.lowRange[0] : d.low);
+      if (d.high != null) hi = Math.max(hi, d.highRange ? d.highRange[1] : d.high);
+    });
     if (cur != null) { lo = Math.min(lo, cur); hi = Math.max(hi, cur); }
     return [lo, hi];
   }
@@ -233,6 +238,9 @@
       '<div class="sun-row"><div>Sunrise<b>' + esc(U.time(t.sunrise, tz())) + '</b></div><div class="sun-len">' + esc(note) + '</div><div>Sunset<b>' + esc(U.time(t.sunset, tz())) + '</b></div></div></div>';
   }
 
+  function radarLink() { return '<button class="link" data-radar title="Opens radar.weather.gov in your browser">Radar' + I.gl('arrow-out') + '</button>'; }
+  main.addEventListener('click', function (e) { if (e.target.closest('[data-radar]')) { e.stopPropagation(); window.sky.openRadar(); } }, true);
+
   function incomingCard(s) {
     var np = s.nextPrecip || {};
     var t = tz(), all = s.minutely || [], steps = all.slice(0, 24);   /* the chart covers 6 hours */
@@ -259,7 +267,7 @@
       body = '<div class="inc-dry"></div><div class="inc-dry-ticks"><span>Now</span>' + (hrs % 2 ? '' : '<span>+' + hrs / 2 + ' h</span>') + '<span>+' + hrs + ' h</span></div>';
     }
     return '<div class="card card-pad inc ' + (np.kind ? 'k-' + np.kind : 'is-dry') + '"><div class="card-h"><span>' + I.gl('umbrella') + 'Incoming weather</span>' +
-      '<button class="link" data-go="hourly">Hourly' + I.gl('chevron-right') + '</button></div>' +
+      '<span class="card-links">' + radarLink() + '<button class="link" data-go="hourly">Hourly' + I.gl('chevron-right') + '</button></span></div>' +
       '<div class="inc-head"><span class="inc-ic">' + I.gl(np.kind ? U.kindGlyph(np.kind) : known ? 'check' : 'info') + '</span><span>' + esc(np.headline || 'Precipitation timing unavailable') + '</span></div>' +
       (sub ? '<div class="inc-sub">' + esc(sub) + '</div>' : '') + body + '</div>';
   }
@@ -544,7 +552,7 @@
       var both = d.dayText && d.nightText;
       html += '<div class="dy-item' + (open ? ' is-open' : '') + '"><button class="dy-row" aria-expanded="' + open + '" data-day="' + esc(d.date) + '">' +
         '<span class="dy-n"><b>' + esc(i === 0 ? 'Today' : U.dateWeekdayLong(d.date) || d.name) + '</b><small>' + esc(U.dateLabel(d.date)) + '</small></span>' +
-        I.wx(d.icon, d.dayPart !== false) + '<span class="dy-c">' + esc(d.condition) + '</span>' +
+        I.wx(d.icon, d.dayPart !== false) + '<span class="dy-c">' + esc(d.condition) + (d.amount ? '<small>' + esc(d.amount) + '</small>' : '') + '</span>' +
         '<span class="dy-p">' + (d.precipProb != null && d.precipProb >= 20 ? I.gl('drop') + d.precipProb + '%' : '') + '</span>' +
         '<span class="dy-lo">' + U.deg(d.low) + '</span>' + rangeBar(d, rg[0], rg[1], i === 0 && s.current ? s.current.temp : null) + '<span class="dy-hi">' + U.deg(d.high) + '</span>' +
         '<span class="dy-chev">' + I.gl('chevron-down') + '</span></button>' +
@@ -559,11 +567,11 @@
     });
     html += '</div>';
     if (out.length) {
-      html += '<h2 class="dy-far">Days 8 to 14: a rough guide</h2><p class="page-sub">Forecasts this far ahead are right only about half the time, and these days will change. They come from Open-Meteo\u2019s computer models.</p><div class="card dy is-far">' +
+      html += '<h2 class="dy-far">Days 8 to 14: a rough guide</h2><p class="page-sub">Forecasts this far ahead are right only about half the time, and these days will change. They come from Open-Meteo\u2019s computer models.' + (out.some(function (d) { return d.highRange; }) ? ' The low and the high are given as ranges: 8 in 10 of the European model\u2019s runs fall inside them.' : '') + '</p><div class="card dy is-far">' +
         out.map(function (d) {
           return '<div class="dy-item"><div class="dy-row"><span class="dy-n"><b>' + esc(U.dateWeekdayLong(d.date) || d.name) + '</b><small>' + esc(U.dateLabel(d.date)) + '</small></span>' +
             I.wx(d.icon, true) + '<span class="dy-c">' + esc(d.condition) + '</span><span class="dy-p">' + (d.precipProb >= 20 ? I.gl('drop') + d.precipProb + '%' : '') + '</span>' +
-            '<span class="dy-lo">' + U.deg(d.low) + '</span>' + rangeBar(d, rg[0], rg[1], null) + '<span class="dy-hi">' + U.deg(d.high) + '</span><span></span></div></div>';
+            '<span class="dy-lo">' + U.span(d.low, d.lowRange) + '</span>' + rangeBar(d, rg[0], rg[1], null) + '<span class="dy-hi">' + U.span(d.high, d.highRange) + '</span><span></span></div></div>';
         }).join('') + '</div>';
     }
     put($('sec-daily'), html);
@@ -592,7 +600,7 @@
       return;
     }
     var now = new Date(nowMs()).toISOString();
-    var html = '<h1 class="page-title">Alerts</h1><p class="page-sub">' + al.length + ' official ' + (al.length === 1 ? 'alert' : 'alerts') + ' in effect for ' + where + ', most pressing first.' +
+    var html = '<h1 class="page-title">Alerts</h1><p class="page-sub">' + al.length + ' official ' + (al.length === 1 ? 'alert' : 'alerts') + ' in effect for ' + where + ', most pressing first. ' + radarLink() +
       (unchecked ? (s.alertsAt ? ' Last checked ' + esc(U.when(s.alertsAt, zone, now)) + ', so newer alerts may be missing.' : ' The list couldn’t be checked again, so newer alerts may be missing.') : '') + '</p>';
     al.forEach(function (a) {
       var sv = U.sev(a);
@@ -604,7 +612,8 @@
         (a.expires && a.expires !== a.ends ? '<span class="chip">Message expires <b>' + esc(U.when(a.expires, zone, now)) + '</b></span>' : '') + '</div>' +
         (a.headline ? '<p class="al-headline">' + esc(a.headline) + '</p>' : '') +
         (a.instruction ? '<div class="al-do"><h3>What to do</h3><p>' + esc(a.instruction) + '</p></div>' : '') +
-        (a.description ? '<div class="al-body">' + esc(a.description) + '</div>' : '') +
+        (a.parts && a.parts.length ? '<div class="al-body">' + a.parts.map(function (p) { return (p.title ? '<h3>' + esc(p.title) + '</h3>' : '') + p.lines.map(function (l) { return '<p>' + esc(l) + '</p>'; }).join(''); }).join('') + '</div>'
+          : a.description ? '<div class="al-body is-raw">' + esc(a.description) + '</div>' : '') +
         '<div class="al-foot">' + (a.areaDesc ? '<b>Area</b> ' + esc(a.areaDesc) + '<br>' : '') + (a.sender ? '<b>Issued by</b> ' + esc(a.sender) : '') + '</div></article>';
     });
     put($('sec-alerts'), html);
@@ -673,6 +682,12 @@
     var tb = s.taskbar || {};
     document.querySelectorAll('[data-tb]').forEach(function (b) { b.setAttribute('aria-checked', tb[b.dataset.tb] !== false ? 'true' : 'false'); });
     document.querySelectorAll('[data-tb-hours] button').forEach(function (b) { var on = String(tb.hours == null ? 8 : tb.hours) === b.dataset.val; b.setAttribute('aria-checked', on ? 'true' : 'false'); b.tabIndex = on ? 0 : -1; });
+    var q = s.quietHours || {};
+    $('quiet-on').setAttribute('aria-checked', q.on ? 'true' : 'false');
+    $('quiet-times').hidden = !q.on;
+    $('quiet-from').value = q.from == null ? 22 : q.from; $('quiet-to').value = q.to == null ? 7 : q.to;
+    $('alert-level').hidden = !s.alertNotifications;
+    $('quiet-row').hidden = !s.alertNotifications && !s.rainNotices;
     $('covered-sub').textContent = s.coveredMode === 'taskbar'
       ? 'A small weather pill appears on the taskbar.'
       : 'The tray icon shows the current temperature.';
@@ -683,6 +698,14 @@
     Promise.resolve(window.sky.setSettings(p)).then(function (s) { if (s) { settings = s; applySettings(); } }).catch(function () {});
   }
   document.querySelectorAll('[data-set]').forEach(function (b) { b.addEventListener('click', function () { var o = {}; o[b.dataset.set] = b.getAttribute('aria-checked') !== 'true'; patch(o); }); });
+  /* quiet hours: whole hours, by the computer's own clock */
+  function patchQuiet(k, v) { var q = Object.assign({ on: false, from: 22, to: 7 }, settings && settings.quietHours); q[k] = v; patch({ quietHours: q }); }
+  $('quiet-on').addEventListener('click', function () { patchQuiet('on', $('quiet-on').getAttribute('aria-checked') !== 'true'); });
+  ['from', 'to'].forEach(function (k) {
+    var el = $('quiet-' + k);
+    for (var h = 0; h < 24; h++) el.add(new Option((h % 12 || 12) + (h < 12 ? ' AM' : ' PM'), h));
+    el.addEventListener('change', function () { patchQuiet(k, Number(el.value)); });
+  });
   /* taskbar strip options live in one nested object */
   function patchBar(k, v) { var tb = Object.assign({}, settings && settings.taskbar); tb[k] = v; patch({ taskbar: tb }); }
   document.querySelectorAll('[data-tb]').forEach(function (b) { b.addEventListener('click', function () { patchBar(b.dataset.tb, b.getAttribute('aria-checked') !== 'true'); }); });
@@ -826,7 +849,7 @@
     if (MAC) {
       var blocked = function (b) { $('notices-off').hidden = !b; };
       sky.onNoticesBlocked(blocked);
-      var ask = function () { if (settings && settings.alertNotifications) sky.getNoticesBlocked().then(blocked).catch(function () {}); else blocked(false); };
+      var ask = function () { if (settings && (settings.alertNotifications || settings.rainNotices)) sky.getNoticesBlocked().then(blocked).catch(function () {}); else blocked(false); };
       sky.getSettings().then(ask); sky.onSettings(ask);
       window.addEventListener('focus', ask);
       $('notices-open').addEventListener('click', function () { sky.openNoticeSettings(); });

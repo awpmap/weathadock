@@ -240,6 +240,7 @@ html[data-sky="night-snow"] { --sky: linear-gradient(180deg, #1e2c42 0%, #182335
 .range { position: relative; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, 0.10); }
 .range i { position: absolute; top: 0; bottom: 0; border-radius: 3px; }
 .range b { position: absolute; top: 50%; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 2px rgba(15, 20, 29, 0.9); }
+.day-amt { grid-column: 3 / -1; margin-top: -0.35rem; font-size: 0.78rem; font-weight: 600; color: var(--rain); text-align: left; }
 .day-more { display: none; padding: 0.1rem 0 0.9rem; font-size: 0.9rem; color: var(--t2); line-height: 1.45; }
 .day.is-open .day-more { display: block; }
 .day-part + .day-part { margin-top: 0.6rem; }
@@ -249,8 +250,9 @@ html[data-sky="night-snow"] { --sky: linear-gradient(180deg, #1e2c42 0%, #182335
 /* the second week steps back: a guide, not a promise */
 .far-h { margin: 1.1rem 0 0.2rem; font-size: 0.95rem; font-weight: 650; }
 .far-p { margin: 0 0 0.3rem; font-size: 0.82rem; line-height: 1.4; color: var(--t2); }
-.days.is-far .day-row { min-height: 2.5rem; }
-.days.is-far :is(.wx, .range) { opacity: 0.6; }
+.days.is-far .day-row { min-height: 2.5rem; grid-template-columns: 4rem 2.1rem 1fr 4rem 4.2rem; }
+.days.is-far :is(.day-lo, .day-hi) { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.days.is-far .wx { opacity: 0.6; }
 .days.is-far :is(.day-n, .day-hi) { font-weight: 500; color: var(--t2); }
 .day-sun b { color: var(--t1); font-weight: 600; }
 
@@ -258,10 +260,12 @@ html[data-sky="night-snow"] { --sky: linear-gradient(180deg, #1e2c42 0%, #182335
 @media (min-width: 0) {
   html.is-big .hours { grid-template-columns: repeat(3, 1fr); }
   html.is-big .day-row { grid-template-columns: 1fr auto auto; grid-template-areas: "n ic hl" "p range range"; row-gap: 0.25rem; padding: 0.5rem 0; }
+  html.is-big .days.is-far .day-row { grid-template-columns: auto auto 1fr; grid-template-areas: "n ic p" "hl hl hl"; }
   html.is-big .day-n { grid-area: n; }
   html.is-big .day-row .wx { grid-area: ic; }
   html.is-big .day-p { grid-area: p; }
   html.is-big .day-row .range { grid-area: range; }
+  html.is-big .day-amt { grid-column: 1 / -1; margin: 0; }
   html.is-big .day-hl { grid-area: hl; display: flex; gap: 0.5rem; }
   html.is-big .tiles { grid-template-columns: 1fr; }
 }
@@ -359,8 +363,14 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.45); }
 .al-headline { margin-top: 0.8rem; font-weight: 600; font-size: 0.95rem; line-height: 1.4; }
 .al-do { margin-top: 0.8rem; padding: 0.75rem 0.85rem; border-radius: 0.8rem; background: rgba(255, 255, 255, 0.06); }
 .al-do h4 { margin: 0 0 0.3rem; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--t1); }
-.al-do p, .al-text { white-space: pre-wrap; font-size: 0.92rem; line-height: 1.5; color: var(--t2); -webkit-user-select: text; user-select: text; overflow-wrap: anywhere; }
+.al-do p, .al-text.is-raw { white-space: pre-wrap; }
+.al-do p, .al-text { font-size: 0.92rem; line-height: 1.5; color: var(--t2); -webkit-user-select: text; user-select: text; overflow-wrap: anywhere; }
 .al-text { margin-top: 0.8rem; }
+.al-text h4 { margin: 0.8rem 0 0.15rem; font-size: 0.85rem; font-weight: 650; color: var(--t1); }
+.al-text p { margin: 0; }
+.al-text p + p { margin-top: 0.4rem; }
+.radar { margin: 0.7rem 0; }
+.radar a { display: inline-flex; align-items: center; gap: 0.4rem; min-height: 2.75rem; color: var(--accent); font-weight: 600; font-size: 0.92rem; text-decoration: none; }
 .al-foot { margin-top: 0.8rem; font-size: 0.8rem; color: var(--t3); line-height: 1.5; overflow-wrap: anywhere; }
 .al-foot b { color: var(--t2); font-weight: 600; }
 

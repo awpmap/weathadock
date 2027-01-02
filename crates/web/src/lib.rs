@@ -51,6 +51,7 @@ fn nws_from(v: &Value) -> Option<NwsData> {
         hourly: arr(&v["hourly"]).to_vec(),
         alerts: v["alerts"].as_array().cloned(),
         elevation: v["elevation"].as_f64(),
+        radar: v["radar"].as_str().map(String::from),
     })
 }
 fn station_json(s: &Station) -> Value { let Station { id, name, km, elevation } = s; json!({ "id": id, "name": name, "km": km, "elevation": elevation }) }
@@ -82,6 +83,10 @@ fn dispatch(r: &Value) -> Result<Value, String> {
         "alerts_to_announce" => f_alerts_to_announce(r),
         "alert_notice" => f_alert_notice(r),
         "open_meteo_url" => f_open_meteo_url(r),
+        "ensemble_url" => f_ensemble_url(r),
+        "spread_due" => f_spread_due(r),
+        "read_spread" => f_read_spread(r),
+        "with_spread" => f_with_spread(r),
         "place_from_zippopotam" => f_place(r),
         "place_from_geocoder" => f_geocoder(r),
         "offset_at" => f_offset_at(r),
@@ -120,6 +125,10 @@ fn dispatch(r: &Value) -> Result<Value, String> {
     Ok(json!({ "title": title, "body": body }))
 }
 #[inline(never)] fn f_open_meteo_url(r: &Value) -> Result<Value, String> { Ok(json!(weather::open_meteo_url(num(&r["lat"], "lat")?, num(&r["lon"], "lon")?))) }
+#[inline(never)] fn f_ensemble_url(r: &Value) -> Result<Value, String> { Ok(json!(weather::ensemble_url(num(&r["lat"], "lat")?, num(&r["lon"], "lon")?))) }
+#[inline(never)] fn f_spread_due(r: &Value) -> Result<Value, String> { Ok(json!(weather::spread_due(&r["previous"], ms(&r["now"])?))) }
+#[inline(never)] fn f_read_spread(r: &Value) -> Result<Value, String> { Ok(json!(weather::read_spread(&r["body"], ms(&r["now"])?))) }
+#[inline(never)] fn f_with_spread(r: &Value) -> Result<Value, String> { Ok(weather::with_spread(&r["state"], &r["spread"], ms(&r["now"])?)) }
 #[inline(never)] fn f_place(r: &Value) -> Result<Value, String> { Ok(json!(weather::place_from_zippopotam(r["zip"].as_str().unwrap_or(""), &r["body"]))) }
 #[inline(never)] fn f_settings_load(r: &Value) -> Result<Value, String> { Ok(settings::load(opt(&r["stored"]).cloned())) }
 #[inline(never)] fn f_settings_patch(r: &Value) -> Result<Value, String> { Ok(Value::Object(settings::sanitize_patch(&r["patch"], &r["current"]))) }

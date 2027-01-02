@@ -30,6 +30,15 @@ export function builtCore() {
 }
 export const webFile = (name) => join(ROOT, "web", "js", name);
 
+/** 51 runs spread around the recorded daily forecast, as the ensemble service answers. */
+function ensemble(om) {
+  const daily = { time: om.daily.time };
+  for (const v of ["temperature_2m_max", "temperature_2m_min"]) {
+    for (let run = 0; run < 51; run++) daily[v + (run ? `_member${String(run).padStart(2, "0")}` : "")] = om.daily[v].map((t) => t == null ? null : t + (run - 25) / 2.5);
+  }
+  return { utc_offset_seconds: om.utc_offset_seconds, daily };
+}
+
 /** A pretend internet built from the recorded responses: the same URLs the app asks for.
  *  `opts.fail` maps a URL part to a status (or "network") to make that service fail. */
 export function world(c, opts = {}) {
@@ -41,13 +50,14 @@ export function world(c, opts = {}) {
   const base = "https://api.weather.gov";
   const grid = `${base}/gridpoints/LOT/76,73`;
   const routes = [
-    [/^https:\/\/api\.weather\.gov\/points\//, () => ({ properties: { forecast: `${grid}/forecast`, forecastHourly: `${grid}/forecast/hourly`, timeZone: c.nws?.timeZone || "America/Chicago", observationStations: `${grid}/stations` } })],
+    [/^https:\/\/api\.weather\.gov\/points\//, () => ({ properties: { forecast: `${grid}/forecast`, forecastHourly: `${grid}/forecast/hourly`, timeZone: c.nws?.timeZone || "America/Chicago", observationStations: `${grid}/stations`, radarStation: "KLOT" } })],
     [/\/forecast$/, () => c.nws ? { properties: { periods: c.nws.daily, elevation: { value: 181.1 } } } : 500],
     [/\/forecast\/hourly$/, () => c.nws ? { properties: { periods: c.nws.hourly, elevation: { value: 181.1 } } } : 500],
     [/\/alerts\/active\?point=/, () => c.nws ? { features: c.nws.alerts } : 500],
     [/\/stations$/, () => stations],
     [/\/stations\/[A-Z0-9]+\/observations\/latest$/, (m) => opts.report === undefined ? report : typeof opts.report === "function" ? opts.report(m.input, report) : opts.report],
     [/^https:\/\/api\.open-meteo\.com\//, () => c.om ?? 500],
+    [/^https:\/\/ensemble-api\.open-meteo\.com\//, () => c.om ? ensemble(c.om) : 500],
     [/^https:\/\/api\.zippopotam\.us\/us\/(\d{5})$/, (m) => m[1] === "60601" ? { places: [{ "place name": "Chicago", "state abbreviation": "IL", latitude: "41.8858", longitude: "-87.6181" }] } : m[1] === "62701" ? { places: [{ "place name": "Springfield", "state abbreviation": "IL", latitude: "39.8017", longitude: "-89.6437" }] } : 404],
     [/^https:\/\/geocoding-api\.open-meteo\.com\//, () => ({ results: [] })],
   ];

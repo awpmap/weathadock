@@ -15,7 +15,7 @@ use objc2::{define_class, msg_send, AllocAnyThread, MainThreadMarker, MainThread
 use objc2_app_kit::{
     NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSAttributedStringNSStringDrawing, NSBezierPath, NSCellImagePosition, NSColor, NSFont, NSFontAttributeName,
     NSFontWeightMedium, NSFontWeightRegular, NSFontWeightSemibold, NSForegroundColorAttributeName, NSImage, NSImageCacheMode, NSImageSymbolConfiguration, NSRunningApplication,
-    NSScreen, NSStatusBarButton, NSStatusItem, NSVariableStatusItemLength, NSWindowDidChangeOcclusionStateNotification, NSWindowOcclusionState, NSWorkspace,
+    NSScreen, NSStatusBarButton, NSStatusItem, NSVariableStatusItemLength, NSWindow, NSWindowButton, NSWindowDidChangeOcclusionStateNotification, NSWindowOcclusionState, NSWorkspace,
     NSWorkspaceDidActivateApplicationNotification,
 };
 use objc2_foundation::{NSArray, NSAttributedString, NSBundle, NSDictionary, NSError, NSNotification, NSNotificationCenter, NSNumber, NSPoint, NSRect, NSSize, NSString, NSUserDefaults};
@@ -488,6 +488,20 @@ fn render(status: &NSStatusItem, mtm: MainThreadMarker) {
     });
 }
 
+/// A panel without the close, minimize and zoom buttons, which still has the system's round corners.
+pub fn hide_window_buttons(window: &tauri::WebviewWindow) {
+    let w = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        let Ok(raw) = w.ns_window() else { return };
+        let window: &NSWindow = unsafe { &*raw.cast() };
+        for kind in [NSWindowButton::CloseButton, NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton] {
+            if let Some(button) = window.standardWindowButton(kind) {
+                button.setHidden(true);
+            }
+        }
+    });
+}
+
 /// Keyboard shortcuts for the app's windows; macOS takes them from a menu even though an app
 /// that lives in the menu bar never shows one. Command-Q closes the window like Command-W: the
 /// weather stays in the menu bar until it is told to quit from its own menu or from Settings.
@@ -517,12 +531,12 @@ define_class!(
             done.call((UNNotificationPresentationOptions::Banner | UNNotificationPresentationOptions::List | UNNotificationPresentationOptions::Sound,));
         }
 
-        /// A click opens the alerts of the place the notification was about.
+        /// A click opens the place the notification was about.
         #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
         fn clicked(&self, _: &UNUserNotificationCenter, response: &UNNotificationResponse, done: &block2::DynBlock<dyn Fn()>) {
             if let Some(app) = APP.get() {
-                let zip = response.notification().request().content().threadIdentifier().to_string();
-                crate::open_place(app, Some(zip), "alerts");
+                let request = response.notification().request();
+                crate::notice_clicked(app, &request.identifier().to_string(), &request.content().threadIdentifier().to_string());
             }
             done.call(());
         }

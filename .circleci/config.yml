@@ -69,7 +69,7 @@ jobs:
           destination: shots
       - screenshots: {of: menu bar, files: "*.png"}
       - screenshots: {of: disk image and setup, files: dmg.jpg setup.jpg setup-zip.jpg setup-done.jpg failure.jpg}
-      - screenshots: {of: windows, files: menu.jpg window.jpg settings.jpg}
+      - screenshots: {of: windows, files: menu.jpg quick.jpg quick-closed.jpg window.jpg settings.jpg}
       - screenshots: {of: notices, files: notification.jpg closed.jpg}
 
 workflows:

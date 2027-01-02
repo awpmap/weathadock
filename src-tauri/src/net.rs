@@ -20,6 +20,7 @@ struct Point {
     time_zone: Option<String>,
     /// Where the list of the observing stations around the place is found.
     stations: Option<String>,
+    radar: Option<String>,
 }
 
 pub struct Net {
@@ -99,6 +100,7 @@ impl Net {
                     hourly: p["forecastHourly"].as_str()?.to_string(),
                     time_zone: p["timeZone"].as_str().map(String::from),
                     stations: p["observationStations"].as_str().map(String::from),
+                    radar: p["radarStation"].as_str().map(String::from),
                 };
                 self.points.lock().ok()?.insert(zip.clone(), point.clone());
                 point
@@ -111,7 +113,7 @@ impl Net {
         }
         let elevation = [&daily, &hours].into_iter().find_map(|r| r.as_ref().ok()?["properties"]["elevation"]["value"].as_f64());
         let periods = |r: Result<Value, Failure>| r.ok().and_then(|v| v["properties"]["periods"].as_array().cloned()).unwrap_or_default();
-        Some(NwsData { time_zone: point.time_zone, daily: periods(daily), hourly: periods(hours), alerts: None, elevation })
+        Some(NwsData { time_zone: point.time_zone, daily: periods(daily), hourly: periods(hours), alerts: None, elevation, radar: point.radar })
     }
 
     /// Everything the Weather Service forecasts for a place. The alerts are asked for on their
@@ -178,12 +180,24 @@ impl Net {
         late
     }
 
+    /// How far the runs of the ensemble spread in days 8 to 14, when it is time to ask again. It only
+    /// adds to what is shown, so it gets a few seconds and no second try.
+    async fn fetch_spread(&self, lat: f64, lon: f64, previous: &Value) -> Option<Value> {
+        let now = chrono_now_ms();
+        if !weather::spread_due(previous, now) {
+            return None;
+        }
+        let url = weather::ensemble_url(lat, lon);
+        let answer = timeout_at(Instant::now() + Duration::from_secs(6), self.get_json(&url, "application/json", 0)).await;
+        weather::read_spread(&answer.ok()?.ok()?, now)
+    }
+
     /// Fetch everything for a place. `Err` only when neither forecast source answered.
     /// `previous` is the state built last time for this place (see `weather::build_state`).
     pub async fn fetch_weather(&self, loc: &Value, previous: &Value) -> Result<Value, String> {
         let (lat, lon) = (loc["lat"].as_f64().unwrap_or(0.0), loc["lon"].as_f64().unwrap_or(0.0));
         let om_url = weather::open_meteo_url(lat, lon);
-        let (nws, om) = tokio::join!(self.fetch_nws(loc), self.get_json(&om_url, "application/json", 1));
+        let (nws, om, spread) = tokio::join!(self.fetch_nws(loc), self.get_json(&om_url, "application/json", 1), self.fetch_spread(lat, lon, previous));
         let om = om.ok();
         // The station is asked last: which one may speak for the place depends on how high the
         // place lies, and the forecasts say that. It is a small request or two, and they get a few
@@ -195,6 +209,7 @@ impl Net {
         }
         let now = chrono_now_ms();
         weather::build_state(loc, nws.as_ref(), om.as_ref(), reading.as_ref(), now, previous)
+            .map(|state| weather::with_spread(&state, spread.as_ref().unwrap_or(&previous["spread"]), now))
             .ok_or_else(|| "Couldn’t reach the National Weather Service or Open-Meteo. Check your internet connection.".to_string())
     }
 

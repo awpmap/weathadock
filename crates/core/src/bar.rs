@@ -1,9 +1,9 @@
 //! What the menu bar (macOS) and the taskbar strip (Windows) show, and whose turn it is when the
 //! person has picked several places to take turns there.
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
-use crate::weather::{clock, offset_at, time_of};
+use crate::weather::{alert_step, clock, local, minutes_shown, offset_at, time_of};
 
 /// How long each place stays before the next one takes its turn.
 pub const TURN_MS: i64 = 10_000;
@@ -45,19 +45,65 @@ fn shorten(s: &str, most: usize) -> String {
     format!("{}…", cut.trim_end())
 }
 
+/// The alert on the strip or in the menu bar.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Alert {
+    /// "Winter Weather Advisory", or what a statement is about ("Patchy dense fog").
+    pub lead: String,
+    /// What it expects and until when: "Snow 2–4 in · until 6 AM", "Until 4:45 PM".
+    pub sub: String,
+    pub severity: String,
+    /// How many more alerts there are.
+    pub more: usize,
+    /// Only its badge is shown: something else is more pressing just now.
+    pub badge: bool,
+}
+
+impl Alert {
+    pub fn severe(&self) -> bool {
+        matches!(self.severity.as_str(), "Extreme" | "Severe")
+    }
+}
+
+/// What the strip says besides the temperature and the hours, in words. The same on Windows, where
+/// `pill.js` draws it, and on a Mac.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Strip {
+    /// "Snow"
+    pub top: String,
+    /// "feels −31°", when that is far from the temperature.
+    pub feels: String,
+    /// "H 57° · L 44°", or from the evening on "Low 44° · Tmrw 52°".
+    pub below: String,
+    /// The same in fewer characters, for when there is little room.
+    pub below_short: String,
+    pub alert: Option<Alert>,
+    /// Kind ("rain", "snow", "mix", "storm", or "unchecked") and words.
+    pub hint: Option<(String, String)>,
+}
+
+impl Strip {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "top": self.top, "feels": self.feels, "below": self.below, "belowShort": self.below_short,
+            "alert": self.alert.as_ref().map(|a| json!({ "lead": a.lead, "sub": a.sub, "severity": a.severity, "more": a.more, "badge": a.badge })),
+            "hint": self.hint.as_ref().map(|(kind, text)| json!({ "kind": kind, "text": text })),
+        })
+    }
+}
+
 /// One reading of the menu bar item.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Item {
     /// Name of the system symbol beside the text.
     pub symbol: &'static str,
     pub text: String,
-    /// An alert is in effect; `Some(true)` when it is severe or extreme.
-    pub alert: Option<bool>,
+    pub alert: Option<Alert>,
     /// Nothing current to show: the item steps back.
     pub dim: bool,
     /// Beside the reading, one over the other: the conditions, and today's high and low.
     pub lines: Vec<String>,
-    /// When rain or snow starts or stops, with its symbol. An alert takes its place.
+    /// When rain or snow starts or stops, with its symbol, or that alerts could not be checked.
     pub hint: Option<(&'static str, String)>,
     /// The hours that follow, soonest first.
     pub hours: Vec<Hour>,
@@ -77,37 +123,160 @@ fn deg(v: &Value) -> Option<String> {
     v.as_i64().map(|t| format!("{t}°").replace('-', "\u{2212}"))
 }
 
-/// The hour of a time in `state`, "4 PM", by the clock of the place.
-fn hour_of(state: &Value, ms: i64) -> String {
+/// The offset from UTC in force at `ms` at the place.
+fn offset_of(state: &Value, ms: i64) -> i32 {
     let zone = state["location"]["timeZone"].as_str().unwrap_or("");
     let offset = state["utcOffset"].as_i64().unwrap_or(0) as i32;
     let known = state["hourly"].as_array().and_then(|h| time_of(h.first()?, "time")).unwrap_or(ms);
-    clock(ms, offset_at(zone, offset, known, ms))
+    offset_at(zone, offset, known, ms)
 }
 
-/// "Rain in 25 min", "Snow until 3 AM": the taskbar strip's words (`shortHint` in common.js).
-fn hint(state: &Value) -> Option<(&'static str, String)> {
+/// A time in `state`, "4 PM" or "4:15 PM", by the clock of the place.
+fn hour_of(state: &Value, ms: i64) -> String {
+    clock(ms, offset_of(state, ms))
+}
+
+/// The same with its day when that is not today: "Thu 6 PM".
+fn day_hour(state: &Value, ms: i64, now: i64) -> String {
+    let (then, today) = (local(ms, offset_of(state, ms)), local(now, offset_of(state, now)));
+    let day = if then.date_naive() == today.date_naive() { String::new() } else { format!("{} ", then.format("%a")) };
+    format!("{day}{}", hour_of(state, ms))
+}
+
+/// A chance below this is left off the strip: it is in view all day, and one in five is no news.
+const CHANCE_ON_STRIP: f64 = 30.0;
+/// Rain or snow this close (in minutes) comes before a lesser alert.
+const SOON: f64 = 90.0;
+/// How far apart the air temperature and what it feels like have to be to mention it.
+const FEELS_FAR: i64 = 10;
+
+/// "Rain in 25 min", "Snow until 3:15 AM", "Rain likely 5 PM", with whether it is close at hand.
+fn rain(state: &Value) -> Option<(String, String, bool)> {
     let next = &state["nextPrecip"];
-    let (symbol, word) = match next["kind"].as_str()? {
-        "rain" => ("drop.fill", "Rain"),
-        "snow" => ("snowflake", "Snow"),
-        "mix" => ("cloud.sleet.fill", "Wintry mix"),
-        "storm" => ("cloud.bolt.fill", "Storms"),
+    let kind = next["kind"].as_str()?;
+    let word = match kind {
+        "rain" => "Rain",
+        "snow" => "Snow",
+        "mix" => "Wintry mix",
+        "storm" => "Storms",
         _ => return None,
     };
-    let starts = time_of(next, "startsAt").map(|t| hour_of(state, t));
+    let now = next["isNow"] == true;
     let minutes = next["minutesUntil"].as_f64();
-    let when = if next["isNow"] == true {
-        time_of(next, "endsAt").map_or("now".into(), |t| format!("until {}", hour_of(state, t)))
-    } else if !next["chance"].is_null() {
-        // From the hourly chance, not from minute-by-minute timing: no minute counts.
-        starts.filter(|_| minutes.is_some_and(|m| m > 0.0)).map_or("likely".into(), |t| format!("around {t}"))
-    } else if let Some(m) = minutes.filter(|m| *m <= 90.0) {
-        format!("in {} min", m.round().max(1.0))
-    } else {
-        starts.map_or("soon".into(), |t| format!("at {t}"))
+    let starts = time_of(next, "startsAt").map(|t| hour_of(state, t));
+    // From the hourly chance alone there is no time to count down to.
+    let at = |said: String| match &starts {
+        Some(t) if minutes.is_some_and(|m| m > 0.0) => format!("{said} {t}"),
+        _ => said,
     };
-    Some((symbol, format!("{word} {when}")))
+    let text = match next["certainty"].as_str() {
+        Some("chance") if next["chance"].as_f64().is_some_and(|c| c < CHANCE_ON_STRIP) => return None,
+        Some("chance") => at(format!("Chance of {}", word.to_lowercase())),
+        Some("likely") => at(format!("{word} likely")),
+        Some("possible") => at(format!("{word} possible")),
+        _ if now => time_of(next, "endsAt").map_or_else(|| format!("{word} now"), |t| format!("{word} until {}", hour_of(state, t))),
+        _ => match minutes.filter(|m| *m <= SOON) {
+            Some(m) => format!("{word} in {} min", minutes_shown(m)),
+            None => starts.as_ref().map_or_else(|| format!("{word} soon"), |t| format!("{word} at {t}")),
+        },
+    };
+    let soon = matches!(next["certainty"].as_str(), None | Some("timed")) && (now || minutes.is_some_and(|m| m <= SOON));
+    Some((kind.into(), text, soon))
+}
+
+/// "Special Weather Statement" -> "Special statement": what stands under a statement's topic.
+fn kind_of(event: &str) -> String {
+    let event = event.replace(" Weather ", " ");
+    let mut words = event.split_whitespace();
+    let first = words.next().unwrap_or("").to_string();
+    words.fold(first, |said, w| format!("{said} {}", w.to_lowercase()))
+}
+
+fn alert(state: &Value, a: &Value, more: usize, now: i64) -> Alert {
+    let event = text(&a["event"]).unwrap_or("Alert");
+    let topic = text(&a["topic"]);
+    let onset = time_of(a, "onset").filter(|t| *t > now + 10 * 60_000);
+    let ends = time_of(a, "ends").filter(|t| *t > now);
+    let when = match (onset, ends) {
+        (Some(t), _) => format!("from {}", day_hour(state, t, now)),
+        (None, Some(t)) => format!("until {}", day_hour(state, t, now)),
+        (None, None) => String::new(),
+    };
+    let about = text(&a["amount"]).map(String::from).or(topic.map(|_| kind_of(event))).unwrap_or_default();
+    let sub = match (about.is_empty(), when.is_empty()) {
+        (false, false) => format!("{about} · {when}"),
+        (false, true) => about,
+        // On its own it starts the line.
+        (true, _) => when.replacen("from", "From", 1).replacen("until", "Until", 1),
+    };
+    Alert {
+        lead: topic.unwrap_or(event).replace("Thunderstorm", "T-Storm"),
+        sub,
+        severity: text(&a["severity"]).unwrap_or("Unknown").into(),
+        more,
+        badge: false,
+    }
+}
+
+/// What the strip says in words about `state` at `now`. `show` holds the choices made in Settings
+/// (`Settings.taskbar`).
+///
+/// There is room for one message, and it goes to whatever matters most: a warning; rain or snow
+/// about to start, or falling; an advisory in effect; that alerts could not be checked; rain or
+/// snow later on; a watch. An alert that gives way keeps its badge.
+pub fn strip(state: &Value, show: &Value, now: i64) -> Strip {
+    let current = &state["current"];
+    let Some(temp) = current["temp"].as_i64() else { return Strip::default() };
+    let fresh = state["stale"] != true;
+    let mut out = Strip::default();
+    if show["condition"] == true {
+        out.top = text(&current["condition"]).unwrap_or("").into();
+        let room = (1..=18).contains(&out.top.chars().count()); // no line holds more than that and this
+        let feels = current["feelsLike"].as_i64().filter(|f| fresh && room && (f - temp).abs() >= FEELS_FAR);
+        out.feels = feels.and_then(|f| deg(&json!(f))).map(|f| format!("feels {f}")).unwrap_or_default();
+    }
+    if show["highLow"] == true {
+        let today = &state["today"];
+        let (high, low) = (deg(&today["high"]), deg(&today["low"]));
+        if high.is_some() || low.is_some() {
+            let dash = || "–".to_string();
+            out.below_short = format!("H {} · L {}", high.unwrap_or_else(dash), low.clone().unwrap_or_else(dash));
+        }
+        out.below = out.below_short.clone();
+        // From six in the evening today's high is over: tonight's low and tomorrow's high tell more.
+        if let Some((low, tomorrow)) = low.zip(evening(state, now)) {
+            out.below_short = format!("Low {low}");
+            out.below = format!("Low {low} · Tmrw {tomorrow}");
+        }
+    }
+    let alerts = state["alerts"].as_array().map_or(&[][..], Vec::as_slice);
+    let step = alerts.first().map(|a| alert_step(a, now));
+    out.alert = alerts.first().map(|a| alert(state, a, alerts.len() - 1, now));
+    let coming = rain(state).filter(|_| fresh && show["hint"] == true);
+    // An advisory that says how much is falling tells more than "Snow until 3 AM".
+    let told = state["nextPrecip"]["isNow"] == true && alerts.first().is_some_and(|a| text(&a["amount"]).is_some());
+    let soon = coming.as_ref().is_some_and(|c| c.2) && !(told && step == Some(3));
+    out.hint = match step {
+        Some(0..=2) => None,
+        _ if soon => coming,
+        Some(3) => None,
+        _ if fresh && state["status"] == "ok" && state["sources"]["alerts"] == false => Some(("unchecked".into(), "Alerts not checked".into(), false)),
+        _ => coming,
+    }
+    .map(|(kind, text, _)| (kind, text));
+    if let (Some(a), true) = (&mut out.alert, out.hint.is_some()) {
+        a.badge = true;
+    }
+    out
+}
+
+/// Tomorrow's high, once it is six in the evening.
+fn evening(state: &Value, now: i64) -> Option<String> {
+    use chrono::{Days, Timelike};
+    let today = local(now, offset_of(state, now));
+    let tomorrow = today.date_naive().checked_add_days(Days::new(1))?.to_string();
+    let day = state["daily"].as_array()?.iter().find(|d| d["date"] == tomorrow.as_str())?;
+    (today.hour() >= 18).then_some(deg(&day["high"])?)
 }
 
 /// The `most` hours after the present one. The first row of the forecast is the hour we are in.
@@ -123,44 +292,47 @@ fn hours(state: &Value, most: usize) -> Vec<Hour> {
     }).collect()
 }
 
-/// The menu bar item for a weather state. `label` names the place while several take turns; an
-/// alert's own words then stay out, so that the item keeps a steady, modest width.
-/// `show` holds the choices made in Settings (`Settings.taskbar`).
-pub fn item(state: &Value, label: Option<&str>, show: &Value) -> Item {
-    let now = &state["current"];
-    let worst = state["alerts"].as_array().and_then(|a| a.first());
-    let temp = deg(&now["temp"]);
-    let current = temp.is_some() && state["stale"] != true;
-    let today = &state["today"];
-    let mut lines = Vec::new();
-    if temp.is_some() && show["condition"] == true {
-        lines.extend(text(&now["condition"]).map(String::from));
-    }
-    if temp.is_some() && show["highLow"] == true {
-        if let (Some(high), Some(low)) = (deg(&today["high"]).or(deg(&today["low"]).map(|_| "–".into())), deg(&today["low"]).or(Some("–".into()))) {
-            lines.push(format!("H {high} · L {low}"));
-        }
-    }
+/// The menu bar item for a weather state at `now`. `label` names the place while several take
+/// turns; an alert then shows its badge alone, so that the item keeps a steady, modest width.
+pub fn item(state: &Value, label: Option<&str>, show: &Value, now: i64) -> Item {
+    let current = &state["current"];
+    let temp = deg(&current["temp"]);
+    let said = strip(state, show, now);
+    let conditions = [said.top.as_str(), said.feels.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+    let mut lines: Vec<String> = [conditions, said.below].into_iter().filter(|s| !s.is_empty()).collect();
     if label.is_some() && lines.len() == 2 {
         lines.remove(0); // the place's name takes the room, and the symbol tells the conditions
     }
-    let mut parts: Vec<String> = label.map(|l| shorten(l, PLACE_CHARS)).into_iter().collect();
-    parts.extend(temp.clone().or_else(|| label.map(|_| "–".to_string())));
-    if let (Some(a), None) = (worst, label) {
-        let words = text(&a["amount"]).or(text(&a["topic"])).or(text(&a["event"])).unwrap_or("Alert");
-        parts.push(shorten(&words.replace("Thunderstorm", "T-Storm"), ALERT_CHARS));
-    }
+    let dim = temp.is_none() || state["stale"] == true;
+    let text: Vec<String> = label.map(|l| shorten(l, PLACE_CHARS)).into_iter().chain(temp.or_else(|| label.map(|_| "–".to_string()))).collect();
     Item {
-        symbol: match worst {
-            Some(_) => "exclamationmark.triangle.fill",
-            None => symbol(now["icon"].as_str().unwrap_or(""), now["isDay"] != false),
-        },
-        text: parts.join(" "),
-        alert: worst.map(|a| matches!(a["severity"].as_str(), Some("Extreme" | "Severe"))),
-        dim: !current,
+        symbol: symbol(current["icon"].as_str().unwrap_or(""), current["isDay"] != false),
+        text: text.join(" "),
+        alert: said.alert.map(|a| Alert { lead: shorten(&a.lead, ALERT_CHARS), badge: a.badge || label.is_some(), ..a }),
+        dim,
         lines,
-        hint: hint(state).filter(|_| current && worst.is_none() && show["hint"] == true),
+        hint: said.hint.map(|(kind, words)| (hint_symbol(&kind), words)),
         hours: hours(state, show["hours"].as_u64().unwrap_or(0) as usize),
+    }
+}
+
+fn hint_symbol(kind: &str) -> &'static str {
+    match kind {
+        "snow" => "snowflake",
+        "mix" => "cloud.sleet.fill",
+        "storm" => "cloud.bolt.fill",
+        "unchecked" => "exclamationmark.circle",
+        _ => "drop.fill",
+    }
+}
+
+/// Which of the hours to show when only `room` of `all` fit. With fewer than six, every second
+/// hour reaches twice as far: 4, 6, 8 and 10 PM instead of 4 to 7 PM.
+pub fn hours_in(room: usize, all: usize) -> Vec<usize> {
+    if room < all && room < 6 {
+        (0..all).step_by(2).take(room).collect()
+    } else {
+        (0..all.min(room)).collect()
     }
 }
 
@@ -208,20 +380,173 @@ mod tests {
         assert_eq!(places.iter().map(|p| label(p, &places)).collect::<Vec<_>>(), ["62701", "Chicago", "65801"]);
     }
 
+    /// 4 PM on 1 July 2026 in a place five hours behind UTC.
+    const NOW: i64 = 1_782_939_600_000;
+    const HOUR: i64 = 3_600_000;
+
+    fn iso(ms: i64) -> String {
+        use chrono::TimeZone;
+        chrono::Utc.timestamp_millis_opt(ms).unwrap().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
+    }
+
+    fn state() -> Value {
+        json!({ "status": "ok", "stale": false, "sources": { "alerts": true }, "utcOffset": -18_000, "location": { "timeZone": "" }, "alerts": [],
+            "current": { "temp": 41, "feelsLike": 38, "condition": "Partly Cloudy", "icon": "partly-cloudy", "isDay": true },
+            "today": { "high": 45, "low": -3 }, "daily": [{ "date": "2026-07-01", "high": 45 }, { "date": "2026-07-02", "high": 52 }], "nextPrecip": { "kind": null } })
+    }
+
+    fn rain_in(minutes: i64) -> Value {
+        json!({ "kind": "rain", "certainty": "timed", "isNow": minutes <= 0, "startsAt": iso(NOW + minutes * 60_000), "endsAt": iso(NOW + 165 * 60_000), "minutesUntil": minutes.max(0), "chance": null })
+    }
+
+    fn all() -> Value {
+        json!({ "condition": true, "highLow": true, "hint": true, "hours": 0 })
+    }
+
     #[test]
     fn the_item_reads_well() {
+        let bare = json!({ "hours": 0 });
         let mut s = json!({ "current": { "temp": 72, "icon": "partly-cloudy", "isDay": false }, "alerts": [], "stale": false });
-        assert_eq!(item(&s, None, &json!({ "hours": 0 })), Item { symbol: "cloud.moon.fill", text: "72°".into(), alert: None, dim: false, lines: vec![], hint: None, hours: vec![] });
-        assert_eq!(item(&s, Some("Village of Long Names"), &json!({ "hours": 0 })).text, "Village of Long… 72°");
-        s["alerts"] = json!([{ "event": "Severe Thunderstorm Warning", "severity": "Severe" }]);
-        assert_eq!(item(&s, None, &json!({ "hours": 0 })).text, "72° Severe T-Storm Warning");
-        assert_eq!(item(&s, None, &json!({ "hours": 0 })).alert, Some(true));
-        assert_eq!(item(&s, Some("Chicago"), &json!({ "hours": 0 })).text, "Chicago 72°");
-        s["alerts"][0]["amount"] = json!("Snow 4–8 in");
-        assert_eq!(item(&s, None, &json!({ "hours": 0 })).text, "72° Snow 4–8 in");
-        let none = item(&json!({ "status": "loading", "current": null }), None, &json!({ "hours": 0 }));
+        assert_eq!(item(&s, None, &bare, NOW), Item { symbol: "cloud.moon.fill", text: "72°".into(), alert: None, dim: false, lines: vec![], hint: None, hours: vec![] });
+        assert_eq!(item(&s, Some("Village of Long Names"), &bare, NOW).text, "Village of Long… 72°");
+        s["alerts"] = json!([{ "event": "Severe Thunderstorm Warning", "severity": "Severe", "ends": iso(NOW + HOUR * 3 / 4) }, { "event": "Flood Watch" }]);
+        let got = item(&s, None, &bare, NOW);
+        assert_eq!((got.symbol, got.text.as_str()), ("cloud.moon.fill", "72°"), "the sky stays in view beside an alert");
+        let a = got.alert.unwrap();
+        assert_eq!((a.lead.as_str(), a.sub.as_str(), a.more, a.severe(), a.badge), ("Severe T-Storm Warning", "Until 9:45 PM", 1, true, false));
+        assert!(item(&s, Some("Chicago"), &bare, NOW).alert.unwrap().badge);
+        let none = item(&json!({ "status": "loading", "current": null }), None, &bare, NOW);
         assert_eq!((none.text.as_str(), none.symbol, none.dim), ("", "cloud.fill", true));
-        assert_eq!(item(&Value::Null, Some("Chicago"), &json!({ "hours": 0 })).text, "Chicago –");
+        assert_eq!(item(&Value::Null, Some("Chicago"), &bare, NOW).text, "Chicago –");
+    }
+
+    #[test]
+    fn an_alert_says_what_and_until_when() {
+        let say = |a: Value| {
+            let mut s = state();
+            s["alerts"] = json!([a]);
+            let a = strip(&s, &all(), NOW).alert.unwrap();
+            format!("{} / {}", a.lead, a.sub)
+        };
+        assert_eq!(say(json!({ "event": "Tornado Warning", "ends": iso(NOW + 45 * 60_000) })), "Tornado Warning / Until 4:45 PM");
+        assert_eq!(say(json!({ "event": "Winter Weather Advisory", "amount": "Snow 2–4 in", "ends": iso(NOW + 14 * HOUR) })), "Winter Weather Advisory / Snow 2–4 in · until Thu 6 AM");
+        assert_eq!(say(json!({ "event": "Winter Storm Watch", "onset": iso(NOW + 26 * HOUR), "ends": iso(NOW + 50 * HOUR) })), "Winter Storm Watch / From Thu 6 PM");
+        assert_eq!(say(json!({ "event": "Special Weather Statement", "topic": "Patchy dense fog", "ends": iso(NOW + HOUR) })), "Patchy dense fog / Special statement · until 5 PM");
+        assert_eq!(say(json!({ "event": "Special Weather Statement", "topic": "Patchy dense fog" })), "Patchy dense fog / Special statement");
+        assert_eq!(say(json!({ "event": "Wind Advisory" })), "Wind Advisory / ");
+    }
+
+    /// What stands in the one place for a message: the alert, or what comes before it.
+    fn message(s: &Value, show: &Value) -> String {
+        let got = strip(s, show, NOW);
+        match (got.alert, got.hint) {
+            (Some(a), Some((_, hint))) if a.badge => format!("! {hint}"),
+            (Some(a), None) if !a.badge => a.lead,
+            (None, hint) => hint.map(|h| h.1).unwrap_or_default(),
+            odd => panic!("a badge goes with a message, and only then: {odd:?}"),
+        }
+    }
+
+    #[test]
+    fn the_message_is_the_one_that_matters_most() {
+        let warning = json!({ "event": "Tornado Warning", "severity": "Extreme" });
+        let later = json!({ "event": "Winter Storm Warning", "severity": "Severe", "onset": iso(NOW + 5 * HOUR) });
+        let advisory = json!({ "event": "Wind Advisory", "severity": "Moderate" });
+        let snow = json!({ "event": "Winter Weather Advisory", "severity": "Moderate", "amount": "Snow 2–4 in" });
+        let watch = json!({ "event": "Winter Storm Watch", "severity": "Severe", "onset": iso(NOW + 50 * HOUR) });
+        let likely = json!({ "kind": "rain", "certainty": "likely", "isNow": false, "startsAt": iso(NOW + 2 * HOUR), "minutesUntil": 120, "chance": 70 });
+        let dry = json!({ "kind": null });
+        let say = |alert: Option<&Value>, next: &Value, checked: bool| {
+            let mut s = state();
+            s["alerts"] = json!(alert.into_iter().collect::<Vec<_>>());
+            s["nextPrecip"] = next.clone();
+            s["sources"]["alerts"] = json!(checked);
+            message(&s, &all())
+        };
+        for alert in [&warning, &later] {
+            assert_eq!(say(Some(alert), &rain_in(25), true), alert["event"].as_str().unwrap());
+        }
+        assert_eq!(say(Some(&advisory), &rain_in(25), true), "! Rain in 25 min");
+        assert_eq!(say(Some(&advisory), &rain_in(-5), true), "! Rain until 6:45 PM");
+        assert_eq!(say(Some(&snow), &rain_in(25), true), "! Rain in 25 min");
+        assert_eq!(say(Some(&snow), &rain_in(-5), true), "Winter Weather Advisory", "it says how much is falling");
+        assert_eq!(say(Some(&advisory), &likely, true), "Wind Advisory");
+        assert_eq!(say(Some(&watch), &likely, true), "! Rain likely 6 PM");
+        assert_eq!(say(Some(&watch), &rain_in(165), true), "! Rain at 6:45 PM");
+        assert_eq!(say(Some(&watch), &dry, true), "Winter Storm Watch");
+        assert_eq!(say(None, &dry, true), "");
+        // Alerts that could not be checked are not "no alerts".
+        assert_eq!(say(None, &dry, false), "Alerts not checked");
+        assert_eq!(say(None, &likely, false), "Alerts not checked");
+        assert_eq!(say(None, &rain_in(25), false), "Rain in 25 min");
+        assert_eq!(say(Some(&warning), &dry, false), "Tornado Warning");
+        // With the timing switched off in Settings only alerts speak; old data makes no promises.
+        let mut s = state();
+        s["nextPrecip"] = rain_in(25);
+        assert_eq!(message(&s, &json!({ "hint": false })), "");
+        s["stale"] = json!(true);
+        s["sources"]["alerts"] = json!(false);
+        assert_eq!(message(&s, &all()), "");
+    }
+
+    #[test]
+    fn rain_is_told_as_surely_as_it_is_known() {
+        let mut s = state();
+        s["nextPrecip"] = rain_in(38);
+        let mut say = |key: &str, v: Value| { s["nextPrecip"][key] = v; message(&s, &all()) };
+        assert_eq!(say("chance", Value::Null), "Rain in 40 min");
+        assert_eq!(say("minutesUntil", json!(2)), "Rain in 5 min");
+        assert_eq!(say("minutesUntil", json!(165)), "Rain at 4:38 PM");
+        assert_eq!(say("certainty", json!("possible")), "Rain possible 4:38 PM");
+        assert_eq!(say("certainty", json!("likely")), "Rain likely 4:38 PM");
+        assert_eq!(say("minutesUntil", json!(0)), "Rain likely");
+        assert_eq!(say("certainty", json!("chance")), "Chance of rain");
+        assert_eq!(say("chance", json!(29)), "");
+        assert_eq!(say("chance", json!(45)), "Chance of rain");
+        assert_eq!(say("kind", json!("storm")), "Chance of storms");
+        say("certainty", json!("timed"));
+        say("isNow", json!(true));
+        assert_eq!(say("kind", json!("snow")), "Snow until 6:45 PM");
+        assert_eq!(say("endsAt", Value::Null), "Snow now");
+    }
+
+    #[test]
+    fn the_evening_looks_ahead() {
+        let mut s = state();
+        let below = |s: &Value, now: i64| strip(s, &all(), now).below;
+        assert_eq!(below(&s, NOW + 2 * HOUR - 1), "H 45° · L −3°");
+        assert_eq!(below(&s, NOW + 2 * HOUR), "Low −3° · Tmrw 52°");
+        assert_eq!(strip(&s, &all(), NOW + 2 * HOUR).below_short, "Low −3°");
+        s["daily"] = json!([{ "date": "2026-07-01", "high": 45 }]);
+        assert_eq!(below(&s, NOW + 2 * HOUR), "H 45° · L −3°", "tomorrow is not known");
+        s["today"]["high"] = Value::Null;
+        assert_eq!(below(&s, NOW), "H – · L −3°");
+    }
+
+    #[test]
+    fn what_it_feels_like_is_told_when_it_matters() {
+        let mut s = state();
+        let mut feels = |t: i64| { s["current"]["feelsLike"] = json!(t); item(&s, None, &all(), NOW).lines[0].clone() };
+        assert_eq!(feels(32), "Partly Cloudy");
+        assert_eq!(feels(31), "Partly Cloudy · feels 31°");
+        assert_eq!(feels(-31), "Partly Cloudy · feels −31°");
+        assert_eq!(feels(51), "Partly Cloudy · feels 51°");
+        s["current"]["condition"] = json!("Thunderstorms in Vicinity");
+        assert_eq!(strip(&s, &all(), NOW).feels, "");
+        s["current"]["condition"] = json!("Snow");
+        s["stale"] = json!(true);
+        assert_eq!(strip(&s, &all(), NOW).feels, "");
+    }
+
+    #[test]
+    fn few_hours_reach_further() {
+        assert_eq!(hours_in(8, 8), [0, 1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(hours_in(6, 8), [0, 1, 2, 3, 4, 5]);
+        assert_eq!(hours_in(5, 8), [0, 2, 4, 6]);
+        assert_eq!(hours_in(4, 8), [0, 2, 4, 6]);
+        assert_eq!(hours_in(2, 8), [0, 2]);
+        assert_eq!(hours_in(4, 4), [0, 1, 2, 3]);
+        assert!(hours_in(0, 8).is_empty() && hours_in(3, 0).is_empty());
     }
 
     #[test]
@@ -230,35 +555,25 @@ mod tests {
         let row = |utc: &str, temp: i64, icon: &str| json!({ "time": format!("2026-11-01T{utc}:00:00.000Z"), "temp": temp, "icon": icon, "isDay": false });
         let s = json!({ "current": { "temp": 41 }, "utcOffset": -18_000, "location": { "timeZone": "America/Chicago" },
             "hourly": [row("05", 41, "clear"), row("06", 40, "clear"), row("07", 39, "rain"), row("08", -2, "snow")] });
-        let got = item(&s, None, &json!({ "hours": 8 })).hours;
+        let got = item(&s, None, &json!({ "hours": 8 }), NOW).hours;
         assert_eq!(got.iter().map(|h| h.label.as_str()).collect::<Vec<_>>(), ["1AM", "1AM", "2AM"]);
         assert_eq!(got[2], Hour { symbol: "cloud.snow.fill", temp: "−2°".into(), label: "2AM".into() });
-        assert_eq!(item(&s, None, &json!({ "hours": 2 })).hours.len(), 2);
-        assert!(item(&s, None, &json!({ "hours": 0 })).hours.is_empty());
-        assert!(item(&Value::Null, None, &json!({ "hours": 8 })).hours.is_empty());
+        assert_eq!(item(&s, None, &json!({ "hours": 2 }), NOW).hours.len(), 2);
+        assert!(item(&s, None, &json!({ "hours": 0 }), NOW).hours.is_empty());
+        assert!(item(&Value::Null, None, &json!({ "hours": 8 }), NOW).hours.is_empty());
     }
 
     #[test]
     fn the_words_follow_the_settings() {
-        let mut s = json!({ "current": { "temp": 41, "condition": "Partly Cloudy" }, "today": { "high": 45, "low": -3 }, "stale": false, "alerts": [],
-            "utcOffset": -18_000, "location": { "timeZone": "" },
-            "nextPrecip": { "kind": "rain", "isNow": false, "startsAt": "2026-07-01T21:00:00.000Z", "endsAt": null, "minutesUntil": 25, "chance": null } });
-        let all = json!({ "condition": true, "highLow": true, "hint": true, "hours": 0 });
-        let got = item(&s, None, &all);
+        let mut s = state();
+        s["nextPrecip"] = rain_in(25);
+        let got = item(&s, None, &all(), NOW);
         assert_eq!(got.lines, ["Partly Cloudy", "H 45° · L −3°"]);
         assert_eq!(got.hint, Some(("drop.fill", "Rain in 25 min".into())));
-        assert_eq!(item(&s, Some("Chicago"), &all).lines, ["H 45° · L −3°"]);
-        let none = item(&s, None, &json!({ "hours": 0 }));
+        assert_eq!(item(&s, Some("Chicago"), &all(), NOW).lines, ["H 45° · L −3°"]);
+        let none = item(&s, None, &json!({ "hours": 0 }), NOW);
         assert!(none.lines.is_empty() && none.hint.is_none());
-        let mut say = |key: &str, v: Value| { s["nextPrecip"][key] = v; item(&s, None, &all).hint.unwrap().1 };
-        assert_eq!(say("minutesUntil", json!(120)), "Rain at 4 PM");
-        assert_eq!(say("chance", json!(70)), "Rain around 4 PM");
-        assert_eq!(say("startsAt", Value::Null), "Rain likely");
-        assert_eq!(say("isNow", json!(true)), "Rain now");
-        assert_eq!(say("endsAt", json!("2026-07-02T02:00:00.000Z")), "Rain until 9 PM");
-        s["alerts"] = json!([{ "event": "Flood Watch" }]);
-        assert!(item(&s, None, &all).hint.is_none());
         s["today"] = Value::Null;
-        assert_eq!(item(&s, None, &all).lines, ["Partly Cloudy"]);
+        assert_eq!(item(&s, None, &all(), NOW).lines, ["Partly Cloudy"]);
     }
 }

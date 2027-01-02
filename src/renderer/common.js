@@ -90,19 +90,7 @@
   }
 
   function kindGlyph(kind) { return { rain: 'drop', snow: 'flake', mix: 'mix', storm: 'bolt' }[kind] || 'sunny'; }
-  function kindWord(kind) { return { rain: 'Rain', snow: 'Snow', mix: 'Wintry mix', storm: 'Storms' }[kind] || ''; }
 
-  /* Very short incoming-weather hint for the pill: "Rain in 25 min", "Snow until 3 AM" */
-  function shortHint(np, tz) {
-    if (!np || !np.kind) return '';
-    var w = kindWord(np.kind);
-    if (np.isNow) return np.endsAt ? w + ' until ' + hour(np.endsAt, tz) : w + ' now';
-    /* from the hourly chance, not from minute-by-minute timing: no minute counts */
-    if (np.chance != null) return np.startsAt && np.minutesUntil > 0 ? w + ' around ' + hour(np.startsAt, tz) : w + ' likely';
-    if (np.minutesUntil != null && np.minutesUntil <= 90) return w + ' in ' + Math.max(1, Math.round(np.minutesUntil)) + ' min';
-    if (np.startsAt) return w + ' at ' + hour(np.startsAt, tz);
-    return w + ' soon';
-  }
 
   /* 6-hour precipitation timeline (15-minute steps). Returns '' when nothing is coming. */
   function precipTimeline(minutely, tz, opts) {
@@ -182,7 +170,7 @@
     time: time, hour: hour, hourNum: hourNum, weekday: weekday, weekdayLong: weekdayLong, monthDay: monthDay, dayKey: dayKey,
     dateLabel: dateLabel, dateWeekdayLong: dateWeekdayLong, when: when,
     deg: deg, whole: whole, now: now, num: num, tempColor: tempColor, sev: sev, sevColor: sevColor,
-    kindGlyph: kindGlyph, kindWord: kindWord, shortHint: shortHint, precipTimeline: precipTimeline,
+    kindGlyph: kindGlyph, precipTimeline: precipTimeline,
     dragOrClick: dragOrClick, watchVisibility: watchVisibility
   };
 })();

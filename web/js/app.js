@@ -217,6 +217,7 @@
     var t = tz(s), now = nowIso();
     var html = '';
     html += alertsBlock(s, t, now);
+    if (!s.stale && s.error) html += '<div class="notice">' + I.gl('info') + '<span>' + esc(s.error) + '</span></div>';
     if (s.stale) html += '<div class="notice">' + I.gl('offline') + '<span>' + esc(s.error || 'Couldn’t refresh the forecast.') + ' Last updated ' + esc(F.when(s.updatedAt, t, now)) + '.</span><button class="notice-btn" data-act="refresh">Retry</button></div>';
     html += heroBlock(s, t, now) + rainBlock(s, t) + hoursBlock(s, t) + daysBlock(s, t) + tilesBlock(s) + sunBlock(s, t) + footBlock(s, t, now);
     return html;
@@ -269,14 +270,18 @@
   function rainBlock(s, t) {
     var np = s.nextPrecip || {}, all = s.minutely || [], steps = all.slice(0, 24);
     var known = all.length > 0 || (s.hourly || []).length > 0;
-    var head = F.rainSoon(np, t) && np.kind ? np.headline || F.rainSoon(np, t) : np.headline || (known ? 'No rain or snow expected' : 'Precipitation timing unavailable');
+    var head = np.headline || (known ? 'No rain or snow expected' : 'Precipitation timing unavailable');
     var sub = '', body = '';
-    if (np.kind && np.chance != null) sub = 'Based on the hourly chance of precipitation.';
+    if (np.certainty === 'likely' || np.certainty === 'chance') sub = 'Based on the hourly chance of precipitation.';
+    else if (np.certainty === 'possible') sub = 'Uncertain: the hourly forecast gives it less than a 30% chance.';
     else if (np.kind) {
       var parts = [];
       if (!np.isNow && np.startsAt) parts.push('Starts around ' + F.time(np.startsAt, t));
       if (np.endsAt) parts.push((np.isNow ? 'Expected to end around ' : 'ends around ') + F.time(np.endsAt, t));
       sub = parts.join(', ');
+    } else if (known) {
+      var top = Math.max.apply(null, [0].concat((s.hourly || []).slice(0, 13).map(function (h) { return h.precipProb || 0; })));
+      sub = top > 0 ? 'The hourly chance stays at ' + top + '% or less.' : 'No rain or snow expected.';
     }
     if (np.kind && steps.some(function (m) { return m.precip > 0; })) {
       var bars = steps.map(function (m) {
@@ -310,7 +315,7 @@
     if (!hs.length) return '';
     return '<section class="card pad is-tap" data-sheet="hourly" aria-label="Next 12 hours. Opens the 48-hour forecast."><div class="card-h"><span>' + I.gl('clock') + 'Next 12 hours</span><span class="more">48 hours' + I.gl('chevron-right') + '</span></div><div class="hours" aria-hidden="true">' +
       hs.map(function (h, i) {
-        return '<div class="hr"><span class="hr-t">' + (i === 0 ? 'Now' : esc(F.hour(h.time, t))) + '</span>' + I.wx(h.icon, h.isDay) + '<span class="hr-v">' + F.deg(h.temp) + '</span><span class="hr-p">' + (h.precipProb >= 15 ? h.precipProb + '%' : '') + '</span></div>';
+        return '<div class="hr"><span class="hr-t">' + (i === 0 ? 'Now' : esc(F.hour(h.time, t))) + '</span>' + I.wx(h.icon, h.isDay) + '<span class="hr-v">' + F.deg(h.temp) + '</span><span class="hr-p">' + (h.precipProb >= 20 ? h.precipProb + '%' : '') + '</span></div>';
       }).join('') + '</div></section>';
   }
 
@@ -469,7 +474,7 @@
         ? '<div class="empty">' + I.gl('offline') + '<h2>Alerts couldn’t be checked</h2><p>The National Weather Service hasn’t answered, so there may be alerts for ' + where + ' that aren’t shown here. WeathaDock checks again every two minutes while it is open.</p></div>'
         : '<div class="empty">' + I.gl('check-circle') + '<h2>No active alerts</h2><p>The National Weather Service has no watches, warnings or advisories in effect for ' + where + '.</p></div>';
     } else {
-      html = '<p class="sub">' + al.length + ' official ' + (al.length === 1 ? 'alert' : 'alerts') + ' in effect for ' + where + ', most severe first.' +
+      html = '<p class="sub">' + al.length + ' official ' + (al.length === 1 ? 'alert' : 'alerts') + ' in effect for ' + where + ', most pressing first.' +
         (unchecked ? (s.alertsAt ? ' Last checked ' + esc(F.when(s.alertsAt, t, now)) + ', so newer alerts may be missing.' : ' The list couldn’t be checked again, so newer alerts may be missing.') : '') + '</p>';
       html += al.map(function (a) {
         var sv = F.sev(a);
@@ -504,8 +509,8 @@
       var dk = F.dayKey(h.time, t);
       if (dk !== last) { last = dk; html += '<div class="hday" role="heading" aria-level="3">' + esc(i === 0 ? 'Today' : F.weekday(h.time, t)) + '</div>'; }
       html += '<button class="hrow" data-h="' + i + '" aria-expanded="false" aria-label="' + esc(hourSpoken(h, i, t)) + '"><span class="h-t">' + (i === 0 ? 'Now' : esc(F.hour(h.time, t))) + '</span>' + I.wx(h.icon, h.isDay) +
-        '<span class="h-c">' + esc(h.condition) + '</span><span class="h-p">' + (h.precipProb != null && h.precipProb >= 10 ? h.precipProb + '%' : '') + '</span><span class="h-v">' + F.deg(h.temp) + '</span></button>' +
-        '<div class="hmore"><span>Feels like <b>' + F.deg(h.feelsLike) + '</b></span><span>Precipitation <b>' + (h.precipProb == null ? '–' : h.precipProb + '%') + '</b>' + (h.precipAmount ? ' · <b>' + h.precipAmount.toFixed(2) + '″</b>' : '') + '</span>' +
+        '<span class="h-c">' + esc(h.condition) + '</span><span class="h-p">' + (h.precipProb != null && h.precipProb >= 20 ? h.precipProb + '%' : '') + '</span><span class="h-v">' + F.deg(h.temp) + '</span></button>' +
+        '<div class="hmore"><span>Feels like <b>' + F.deg(h.feelsLike) + '</b></span><span>Precipitation <b>' + (h.precipProb == null ? '–' : h.precipProb + '%') + '</b>' + (h.snowAmount ? ' · <b>' + h.snowAmount.toFixed(1) + '″ snow</b>' : h.precipAmount ? ' · <b>' + h.precipAmount.toFixed(2) + '″</b>' : '') + '</span>' +
         '<span>Wind <b>' + (h.windSpeed == null ? '–' : h.windSpeed + ' mph ' + esc(h.windDir || '')) + '</b></span><span>Humidity <b>' + (h.humidity == null ? '–' : h.humidity + '%') + '</b></span></div>';
     });
     html += '</div>';

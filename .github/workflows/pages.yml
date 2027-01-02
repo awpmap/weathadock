@@ -9,7 +9,7 @@ on:
       - crates/**
       - web/**
       - tools/web/**
-      - src/renderer/icons.js
+      - src/renderer/**
       - Cargo.toml
       - Cargo.lock
       - .github/workflows/pages.yml
@@ -18,7 +18,7 @@ on:
       - crates/**
       - web/**
       - tools/web/**
-      - src/renderer/icons.js
+      - src/renderer/**
       - Cargo.toml
       - Cargo.lock
       - .github/workflows/pages.yml

@@ -39,6 +39,9 @@ body { display: flex; align-items: center; text-shadow: 0 1px 2px rgba(0, 0, 0, 
 }
 .p-alert:hover { background: color-mix(in srgb, var(--sev) 40%, transparent); }
 .p-alert span { overflow: hidden; text-overflow: ellipsis; }
+.p-more { flex: none; font-style: normal; font-size: 11px; opacity: 0.85; }
+.p-alert.is-badge { padding: 0 3px; margin-right: 0; }
+.p-hint.k-unchecked .gl { color: var(--t2); }
 .p-alert-ic { width: 16px; height: 16px; border-radius: 50%; background: var(--sev); color: #1a1206; display: grid; place-items: center; font-size: 11px; flex: none; text-shadow: none; }
 .p-alert-ic .gl { stroke-width: 2; vertical-align: 0; }
 .p-muted { font-size: 12px; color: var(--t2); display: inline-flex; align-items: center; gap: 6px; padding-left: 4px; min-width: 0; }
@@ -64,37 +67,43 @@ body { display: flex; align-items: center; text-shadow: 0 1px 2px rgba(0, 0, 0, 
 .pill.is-dock .wx { display: block; flex: none; font-size: 28px; }
 .pill.is-dock .p-temp { font-size: 20px; font-weight: 600; line-height: 1; margin-left: -6px; font-variant-numeric: tabular-nums; }
 .d-tx { display: inline-flex; flex-direction: column; justify-content: center; min-width: 0; }
-.d-tx b { display: block; height: 16px; line-height: 16px; font-size: 12.5px; font-weight: 600; color: var(--t1); overflow: hidden; text-overflow: ellipsis; max-width: 170px; font-variant-numeric: tabular-nums; }
+.d-tx b { display: block; height: 16px; line-height: 16px; font-size: 12.5px; font-weight: 600; color: var(--t1); overflow: hidden; text-overflow: ellipsis; max-width: 210px; font-variant-numeric: tabular-nums; }
 .d-tx span { display: block; height: 14px; line-height: 14px; font-size: 11px; color: var(--t2); font-variant-numeric: tabular-nums; }
 .pill.is-dock > .d-tx { margin-left: -4px; }
+.d-tx i { font-style: normal; }
+.d-feels { font-weight: 500; }
+.d-short { display: none; }
 /* old data ("As of 2:31 PM" under the conditions): the temperature steps back */
 .pill.is-dock.is-stale .p-temp { opacity: .6; }
 .pill.is-dock .p-sep { height: 22px; }
-.pill.is-dock .p-alert { max-width: 190px; }
-/* a statement's topic over its kind, or an alert over its expected amount, in the strip's two-line grid */
-.pill.is-dock .p-alert.is-topic { height: 32px; gap: 7px; padding: 0 11px 0 6px; border-radius: 9px; }
-.pill .p-alert.is-topic .d-tx b { color: inherit; max-width: 160px; }
-/* an alert's full name over its expected amount ("Winter Weather Advisory" / "Snow 2–4 in") */
-.pill.is-dock .p-alert.has-amount { max-width: 240px; }
-.pill .p-alert.has-amount .d-tx b { max-width: 200px; }
-.pill .p-alert.is-topic .d-tx span { color: inherit; opacity: 0.8; font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
-/* short of room, the topic keeps the badge to itself */
-.pill .p-alert.is-topic.is-tight { height: 22px; border-radius: 999px; }
-.pill .p-alert.is-topic.is-tight .d-tx span { display: none; }
+.pill.is-dock .p-alert { max-width: 210px; }
+/* an alert over what it expects and until when, in the strip's two-line grid
+   ("Winter Weather Advisory" / "Snow 2–4 in · until 6 AM") */
+.pill.is-dock .p-alert.is-two { height: 32px; gap: 7px; padding: 0 11px 0 6px; border-radius: 9px; max-width: 270px; }
+.pill .p-alert.is-two .d-tx b { color: inherit; max-width: none; }
+.pill .p-alert.is-two .d-tx span { color: inherit; opacity: 0.86; font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+/* a badge and the message after it belong together: no line between them */
+.pill.is-dock .p-alert.is-badge + .p-sep { display: none; }
+.pill.is-dock .p-alert.is-badge ~ .p-hint { margin-left: -6px; }
 .d-hours { display: inline-flex; align-items: center; gap: 18px; }
 .d-h { display: inline-flex; align-items: center; gap: 7px; }
 .pill.is-dock .d-h .wx { font-size: 20px; }
 [data-glass="none"] .d-tx span { color: rgba(255, 255, 255, 0.78); font-weight: 500; }
-/* not enough room: fewer hours (6, 4, 2, none), then no hint, no words, and at last
-   an alert as its badge alone. The icon and the temperature always stay. */
-.pill.is-dock[data-fit="0"] .d-hours > .d-h:nth-child(n+7), .pill.is-dock[data-fit="1"] .d-hours > .d-h:nth-child(n+5), .pill.is-dock[data-fit="2"] .d-hours > .d-h:nth-child(n+3) { display: none; }
-.pill.is-dock:is([data-fit="3"], [data-fit="4"], [data-fit="5"], [data-fit="6"]) :is(.d-hours, .p-sep) { display: none; }
-.pill.is-dock:is([data-fit="4"], [data-fit="5"], [data-fit="6"]) .p-hint { display: none; }
-.pill.is-dock:is([data-fit="5"], [data-fit="6"]) > .d-tx:not(.d-place) { display: none; }
+/* Not enough room: six hours; every second hour, which reaches as far with half as many; no
+   "feels like" and the short high and low; two hours; none; then no words, no message, and at
+   last an alert as its badge alone. The icon and the temperature always stay. */
+.pill.is-dock[data-fit="0"] .d-h:nth-child(n+7),
+.pill.is-dock:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) .d-h:nth-child(even),
+.pill.is-dock[data-fit="3"] .d-h:nth-child(n+4) { display: none; }
+.pill.is-dock:is([data-fit="2"], [data-fit="3"], [data-fit="4"], [data-fit="5"], [data-fit="6"], [data-fit="7"], [data-fit="8"]) :is(.d-feels, .d-long) { display: none; }
+.pill.is-dock:is([data-fit="2"], [data-fit="3"], [data-fit="4"], [data-fit="5"], [data-fit="6"], [data-fit="7"], [data-fit="8"]) .d-short { display: inline; }
+.pill.is-dock:is([data-fit="4"], [data-fit="5"], [data-fit="6"], [data-fit="7"], [data-fit="8"]) :is(.d-hours, .p-sep) { display: none; }
+.pill.is-dock:is([data-fit="5"], [data-fit="7"], [data-fit="8"]) > .d-tx:not(.d-place) { display: none; }
+.pill.is-dock:is([data-fit="6"], [data-fit="7"], [data-fit="8"]) .p-hint { display: none; }
 /* while places take turns the name stays as well, cut short if it must be */
-.pill.is-dock:is([data-fit="5"], [data-fit="6"]) > .d-place { max-width: 72px; }
-.pill.is-dock[data-fit="6"] .p-alert { padding: 0 3px; }
-.pill.is-dock[data-fit="6"] .p-alert span { display: none; }
+.pill.is-dock:is([data-fit="5"], [data-fit="7"], [data-fit="8"]) > .d-place { max-width: 72px; }
+.pill.is-dock[data-fit="8"] .p-alert { padding: 0 3px; }
+.pill.is-dock[data-fit="8"] .p-alert :is(span, em) { display: none; }
 
 /* docked on a dark taskbar: the bar itself is the backdrop, so one soft shadow replaces the
    heavy halo that text over a wallpaper needs */
@@ -118,6 +127,7 @@ body { display: flex; align-items: center; text-shadow: 0 1px 2px rgba(0, 0, 0, 
 [data-bar="light"][data-glass="none"] .p-hint.k-snow .gl { color: #3b5a8c; }
 [data-bar="light"][data-glass="none"] .p-hint.k-mix .gl { color: #5a45c8; }
 [data-bar="light"][data-glass="none"] .p-hint.k-storm .gl { color: #9a5b00; }
+[data-bar="light"][data-glass="none"] .p-hint.k-unchecked .gl { color: #4a5261; }
 /* white artwork (clouds, the moon, stars, snow, fog, wind) takes a grey-blue so it keeps its shape */
 [data-bar="light"][data-glass="none"] .pill .wx [fill="url(#sk-cloud)"] { fill: url(#sk-cloud-ink); }
 [data-bar="light"][data-glass="none"] .pill .wx [fill="url(#sk-cloud-back)"] { fill: url(#sk-cloud-back-ink); }

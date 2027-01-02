@@ -254,7 +254,10 @@ jobs:
           Write-Output "SCREENSHOT4-END"
           $procs = Get-Process | Where-Object { $_.ProcessName -match 'weathadock|msedgewebview2' }
           "DOCKED TOTAL private={0:N0} MB working={1:N0} MB processes={2}" -f (($procs | Measure-Object PrivateMemorySize64 -Sum).Sum/1MB), (($procs | Measure-Object WorkingSet64 -Sum).Sum/1MB), $procs.Count
-          "STRIP docked: " + [Smoke.Win]::Visible($dock.Id, 30)
+          $strip = [Smoke.Win]::Visible($dock.Id, 30)
+          "STRIP docked: $strip"
+          # There is room here for the words beside the temperature; 80 is the width before they are known.
+          if ($strip -match '^80x') { Write-Error "The docked strip is cut off: it kept the width it had before its words were known."; exit 1 }
           # The strip never takes focus. Its right-click menu must still open, and the strip must
           # be back on top once the menu is closed.
           Add-Type -Namespace Smoke -Name Menu -MemberDefinition @'

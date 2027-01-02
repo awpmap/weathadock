@@ -113,6 +113,7 @@
       winds: ['Southeast wind 10 to 15 mph, with gusts as high as 25 mph', 'West wind 10 to 15 mph', 'Light west wind', 'South wind 5 to 10 mph', 'South wind 10 to 15 mph', 'Northwest wind 15 to 20 mph', 'North wind around 10 mph'],
       summary: 'Rain, mainly after 4pm. Steady temperature around 54. Southeast wind 10 to 15 mph, with gusts as high as 25 mph. Chance of precipitation is 90%. New rainfall amounts between a half and three quarters of an inch possible.',
       precip: { kind: 'rain', isNow: false, start: 25, end: 330, headline: 'Rain starting in 25 min' },
+      strip: { hint: { kind: 'rain', text: 'Rain in 25 min' } },
       minutely: function (i) {
         var c = [0, 0.004, 0.012, 0.022, 0.034, 0.048, 0.062, 0.078, 0.09, 0.082, 0.07, 0.066, 0.05, 0.04, 0.036, 0.03, 0.022, 0.018, 0.014, 0.01, 0.006, 0.003, 0, 0];
         return c[i] || 0;
@@ -131,6 +132,7 @@
       winds: ['North northeast wind 10 to 15 mph, with gusts as high as 25 mph', 'North wind 10 to 15 mph', 'Northwest wind 5 to 10 mph', 'Light and variable wind', 'South wind 5 to 10 mph', 'East wind around 10 mph', 'Northwest wind 10 to 15 mph'],
       summary: 'Snow, mainly before 3am. Low around 22. Wind chill values as low as 12. North northeast wind 10 to 15 mph, with gusts as high as 25 mph. Chance of precipitation is 90%. New snow accumulation of 2 to 4 inches possible.',
       precip: { kind: 'snow', isNow: true, start: -95, end: 350, headline: 'Snow until 3 AM' },
+      strip: { feels: 'feels 17°', below: 'Low 22° · Tmrw 29°', belowShort: 'Low 22°', alert: { lead: 'Winter Weather Advisory', sub: 'Snow 2–4 in · until 6 AM', severity: 'Moderate', more: 0, badge: false } },
       minutely: function (i) {
         var c = [0.014, 0.016, 0.02, 0.022, 0.026, 0.03, 0.028, 0.03, 0.026, 0.024, 0.02, 0.022, 0.018, 0.016, 0.014, 0.014, 0.012, 0.01, 0.008, 0.008, 0.006, 0.004, 0.002, 0];
         return c[i] || 0;
@@ -155,6 +157,7 @@
       winds: ['South wind 20 to 25 mph, with gusts as high as 50 mph', 'West northwest wind 20 to 25 mph, with gusts as high as 40 mph', 'West wind 10 to 15 mph', 'Light southwest wind', 'South wind 10 mph', 'South wind 10 to 15 mph', 'Northwest wind 10 to 15 mph'],
       summary: 'Showers and thunderstorms. Some of the storms could be severe, with tornadoes, damaging winds and large hail. High near 70. South wind 20 to 25 mph, with gusts as high as 50 mph. Chance of precipitation is 100%.',
       precip: { kind: 'storm', isNow: false, start: 10, end: 215, headline: 'Thunderstorms starting in 10 min' },
+      strip: { alert: { lead: 'Tornado Warning', sub: 'Until 4:45 PM', severity: 'Extreme', more: 2, badge: false } },
       minutely: function (i) {
         var c = [0.002, 0.03, 0.09, 0.16, 0.19, 0.13, 0.1, 0.12, 0.08, 0.06, 0.05, 0.03, 0.02, 0.012, 0.006, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         return c[i] || 0;
@@ -189,7 +192,7 @@
     return {
       status: status, error: error || null, stale: false, updatedAt: null, sources: { nws: false, openMeteo: false },
       location: status === 'error' ? LOC : null, current: null, today: null,
-      nextPrecip: { kind: null, isNow: false, startsAt: null, endsAt: null, minutesUntil: null, headline: '' },
+      nextPrecip: { kind: null, certainty: null, isNow: false, startsAt: null, endsAt: null, minutesUntil: null, headline: '' },
       minutely: [], hourly: [], daily: [], alerts: []
     };
   }
@@ -202,7 +205,7 @@
       ? emptyState('error', 'Couldn’t reach the National Weather Service or Open-Meteo. Check your internet connection.')
       : emptyState('loading');
 
-    var now = todayAt(sc.at[0], sc.at[1]);
+    var now = todayAt(Number(params.get('at') || sc.at[0]), sc.at[1]);   /* &at=21: the same at 9 PM */
     var midnight = todayAt(0, 0);
     var SUNRISE = 6 * 60 + 47, SUNSET = 16 * 60 + 40;
     function isDayAt(ms) { var m = ((ms - midnight) / MIN) % 1440; if (m < 0) m += 1440; return m >= SUNRISE && m < SUNSET; }
@@ -238,7 +241,7 @@
       var chill = wind > 8 && temp < 50 ? Math.round(wind / 3) : (sc.cur.temp - sc.cur.feelsLike > 0 && i < 4 ? sc.cur.temp - sc.cur.feelsLike : 0);
       hourly.push({
         time: iso(t), temp: temp, feelsLike: temp - chill, icon: icon, isDay: day, condition: label(icon, day),
-        precipProb: pop, precipAmount: amt, windSpeed: wind, windDir: dirs[(dirs.indexOf(sc.cur.windDir) + Math.floor(i / 5)) % dirs.length],
+        precipProb: pop, precipAmount: amt, snowAmount: icon === 'snow' && amt > 0 ? Math.round(amt * 100) / 10 : null, windSpeed: wind, windDir: dirs[(dirs.indexOf(sc.cur.windDir) + Math.floor(i / 5)) % dirs.length],
         humidity: Math.max(20, Math.min(98, Math.round(sc.cur.humidity + (day ? -4 : 6) + wob * 4)))
       });
     }
@@ -279,7 +282,7 @@
       current: Object.assign({ condition: label(sc.cur.icon, day0), isDay: day0, observedAt: measured ? iso(now - 11 * MIN) : null, station: measured ? STATION : null }, sc.cur),
       today: { high: sc.highs[0], low: sc.lows[0], sunrise: daily[0].sunrise, sunset: daily[0].sunset, summary: sc.summary },
       nextPrecip: {
-        kind: sc.precip.kind, isNow: sc.precip.isNow,
+        kind: sc.precip.kind, isNow: sc.precip.isNow, certainty: sc.precip.kind ? 'timed' : null, chance: null,
         startsAt: sc.precip.start == null ? null : iso(now + sc.precip.start * MIN),
         endsAt: sc.precip.end == null ? null : iso(now + sc.precip.end * MIN),
         minutesUntil: sc.precip.start == null ? null : Math.max(0, sc.precip.start), headline: sc.precip.headline
@@ -324,11 +327,35 @@
         sender: 'NWS Lincoln IL', areaDesc: 'Sangamon; Menard'
       }];
     }
+    if (params.get('nws') === '0' && st.status === 'ok') {   /* design aid: the weather service does not answer */
+      st.sources = { nws: false, openMeteo: true, alerts: false }; st.alerts = []; st.alertsAt = iso(Date.now() - 70 * MIN);
+      st.error = 'The National Weather Service did not respond. Showing what is available.';
+    }
     if (params.get('long') === '1' && st.location) {   /* design aid: stress truncation */
       st.location.city = 'Rancho Santa Margarita Heights';
       if (st.alerts.length) st.alerts[0].event = 'Particularly Dangerous Situation Severe Thunderstorm Warning';
     }
     return st;
+  }
+
+  /* the words of the taskbar strip, which the app gets from crates/core/src/bar.rs; written out here
+     for each scenario, and `&strip={"hint":...}` puts other words in their place */
+  function bar(st) {
+    var rotating = params.get('rotate') === '1', t = st.today, old = st.stale;
+    var w = { top: '', feels: '', below: '', belowShort: '', alert: null, hint: null };
+    if (st.current) {
+      w.top = st.current.condition;
+      w.below = w.belowShort = 'H ' + t.high + '° · L ' + t.low + '°';
+      if (st.sources.alerts === false && !old) w.hint = { kind: 'unchecked', text: 'Alerts not checked' };
+      Object.assign(w, clone((SC[scenario] || {}).strip || {}));
+      if (old) { w.hint = null; w.feels = ''; }
+      if (params.get('statement') === '1') w.alert = { lead: st.alerts[0].topic, sub: 'Special statement · until 5 PM', severity: 'Moderate', more: 0, badge: false };
+      if (params.get('strip')) Object.assign(w, JSON.parse(params.get('strip')));
+      ['condition:top', 'condition:feels', 'highLow:below', 'highLow:belowShort', 'hint:hint'].forEach(function (k) {
+        k = k.split(':'); if (params.get('off') && params.get('off').indexOf(k[0]) >= 0) w[k[1]] = k[1] === 'hint' ? null : '';
+      });
+    }
+    return { label: rotating ? LOC.city : null, state: st, strip: w };
   }
 
   var PRESETS = window.WD_PRESETS || [];
@@ -476,8 +503,8 @@
     windowControl: function (action) { log('windowControl', action); },
     moveBy: function (dx, dy) { log('moveBy', dx, dy); },
     dragEnd: function () { log('dragEnd'); },
-    getBar: function () { return later({ label: params.get('rotate') === '1' ? LOC.city : null, state: clone(state) }, 30); },
-    onBar: function (cb) { stateCbs.push(function (s) { cb({ label: params.get('rotate') === '1' ? LOC.city : null, state: s }); }); },
+    getBar: function () { return later(bar(clone(state)), 30); },
+    onBar: function (cb) { stateCbs.push(function (s) { cb(bar(s)); }); },
     getNoticesBlocked: function () { return later(params.get('blocked') === '1', 20); },
     onNoticesBlocked: function () {},
     openNoticeSettings: function () { log('openNoticeSettings'); },

@@ -26,7 +26,7 @@ use objc2_user_notifications::{
 use tauri::tray::TrayIcon;
 use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 use tauri::{AppHandle, Emitter, Wry};
-use weathadock_core::bar::{Hour, Item};
+use weathadock_core::bar::{hours_in, Alert, Hour, Item};
 
 const BUNDLE_ID: &str = "app.weathadock.desktop";
 /// The name macOS remembers the item's place in the menu bar under.
@@ -63,19 +63,11 @@ pub fn place_item(tray: &TrayIcon) {
     });
 }
 
-/// Draws `item` and returns the width it needs.
+/// Draws the bare reading of `item` and returns the width it needs.
 fn draw(button: &NSStatusBarButton, item: &Item) -> f64 {
-    let name = NSString::from_str(item.symbol);
-    let mut image = NSImage::imageWithSystemSymbolName_accessibilityDescription(&name, None);
-    if let Some(severe) = item.alert {
-        // An alert keeps its color; everything else takes the color of the menu bar.
-        let color = if severe { NSColor::systemRedColor() } else { NSColor::systemOrangeColor() };
-        // White mark on a solid triangle: it has to stand out on any wallpaper.
-        let config = NSImageSymbolConfiguration::configurationWithPaletteColors(&NSArray::from_retained_slice(&[NSColor::whiteColor(), color]));
-        image = image.and_then(|i| i.imageWithSymbolConfiguration(&config));
-    }
+    let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(item.symbol), None);
     if let Some(image) = &image {
-        image.setTemplate(item.alert.is_none());
+        image.setTemplate(true);
     }
     button.setImage(image.as_deref());
     button.setImagePosition(NSCellImagePosition::ImageLeading);
@@ -92,8 +84,26 @@ const STRIP_HEIGHT: f64 = 22.0;
 const SYMBOL_GAP: f64 = 3.0;
 const LINE_GAP: f64 = 8.0;
 const HOUR_GAP: f64 = 7.0;
-/// What `MOST` and `SHOWN` hold when the reading stands alone, without the words from Settings.
+/// What `MOST` and `SHOWN` hold when there is no room for the words: the reading stands alone, with
+/// the name of an alert; and when that is too wide as well, with its badge.
 const BARE: i64 = -1;
+const LEAST: i64 = -2;
+/// Height of the lower edge of each of two lines. They take all of the picture's height, so that
+/// both can be ten points.
+const UPPER: f64 = 10.1;
+const LOWER: f64 = -0.4;
+
+/// How much is said besides the reading, from everything to next to nothing.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Words {
+    All,
+    /// Without the conditions and the high and low.
+    Message,
+    /// The name of an alert.
+    Name,
+    /// The badge of an alert.
+    Badge,
+}
 
 fn words(text: &str, font: &NSFont, color: &NSColor) -> Retained<NSAttributedString> {
     let keys = unsafe { [NSFontAttributeName, NSForegroundColorAttributeName] };
@@ -127,7 +137,7 @@ impl Part {
                 let low = (STRIP_HEIGHT - text.size().height) / 2.0;
                 vec![(text, low)]
             }
-            [top, below, ..] => vec![(words(top, &font(10.0, strong), ink), 9.0), (words(below, &font(8.5, plain), &ink.colorWithAlphaComponent(0.75)), 0.5)],
+            [top, below, ..] => vec![(words(top, &font(10.0, strong), ink), UPPER), (words(below, &font(10.0, plain), ink), LOWER)],
             [] => Vec::new(),
         };
         Part { symbol: None, lines }
@@ -140,30 +150,45 @@ impl Part {
         Part { symbol: painted(symbol, 11.0, std::slice::from_ref(ink)), lines: vec![(text, low)] }
     }
 
-    /// The present reading. Without an alert everything is in `ink`.
-    fn lead(item: &Item, ink: &Retained<NSColor>) -> Part {
-        let colors = match item.alert {
-            Some(severe) => vec![NSColor::whiteColor(), if severe { NSColor::systemRedColor() } else { NSColor::systemOrangeColor() }],
-            None => vec![ink.clone()],
-        };
+    /// The present reading.
+    fn reading(item: &Item, ink: &Retained<NSColor>) -> Part {
         // macOS draws its own text in the bar a little heavier than the same font looks in a picture.
         let font = NSFont::systemFontOfSize_weight(NSFont::menuBarFontOfSize(0.0).pointSize(), unsafe { NSFontWeightMedium });
         let text = words(&item.text, &font, ink);
         let low = (STRIP_HEIGHT - text.size().height) / 2.0;
-        Part { symbol: painted(item.symbol, 14.0, &colors), lines: vec![(text, low)] }
+        Part { symbol: painted(item.symbol, 14.0, std::slice::from_ref(ink)), lines: vec![(text, low)] }
+    }
+
+    /// An alert: a white mark on a solid triangle, which stands out on any wallpaper, and its name
+    /// over what it expects and until when.
+    fn alert(alert: &Alert, said: Words, ink: &Retained<NSColor>) -> Part {
+        let color = if alert.severe() { NSColor::systemRedColor() } else { NSColor::systemOrangeColor() };
+        let mut part = match said {
+            _ if alert.badge => Part::words(&[], ink),
+            Words::Badge => Part::words(&[], ink),
+            Words::Name => Part::words(&[alert.lead.clone()], ink),
+            _ => {
+                let more = if alert.more > 0 { format!(" +{}", alert.more) } else { String::new() };
+                let lines = [alert.lead.clone() + &more, alert.sub.clone()];
+                Part::words(if alert.sub.is_empty() { &lines[..1] } else { &lines }, ink)
+            }
+        };
+        part.symbol = painted("exclamationmark.triangle.fill", 13.0, &[NSColor::whiteColor(), color]);
+        part
     }
 
     /// An hour: its temperature over the time.
     fn hour(hour: &Hour, ink: &Retained<NSColor>) -> Part {
-        let (temp, time) = unsafe { (NSFont::monospacedDigitSystemFontOfSize_weight(10.5, NSFontWeightSemibold), NSFont::systemFontOfSize_weight(8.0, NSFontWeightMedium)) };
+        let (temp, time) = unsafe { (NSFont::monospacedDigitSystemFontOfSize_weight(10.0, NSFontWeightSemibold), NSFont::systemFontOfSize_weight(10.0, NSFontWeightMedium)) };
         Part {
             symbol: painted(hour.symbol, 11.0, std::slice::from_ref(ink)),
-            lines: vec![(words(&hour.temp, &temp, ink), 9.0), (words(&hour.label, &time, &ink.colorWithAlphaComponent(0.75)), 1.0)],
+            lines: vec![(words(&hour.temp, &temp, ink), UPPER), (words(&hour.label, &time, ink), LOWER)],
         }
     }
 
     fn symbol_width(&self) -> f64 {
-        self.symbol.as_ref().map_or(0.0, |s| s.size().width + SYMBOL_GAP)
+        let gap = if self.lines.is_empty() { 0.0 } else { SYMBOL_GAP };
+        self.symbol.as_ref().map_or(0.0, |s| s.size().width + gap)
     }
 
     fn width(&self) -> f64 {
@@ -186,23 +211,27 @@ fn line(x: f64, ink: &NSColor) {
     NSBezierPath::fillRect(NSRect::new(NSPoint::new(x.floor(), 4.0), NSSize::new(1.0, STRIP_HEIGHT - 8.0)));
 }
 
-/// What stands before the hours: the reading, and with `full` the words chosen in Settings. Each
-/// part comes with its distance from the start and whether a line goes before it.
-fn lead(item: &Item, full: bool, ink: &Retained<NSColor>) -> (Vec<(Part, f64, bool)>, f64) {
-    let reading = Part::lead(item, ink);
+/// What stands before the hours: the reading, and as much as `said` allows of the words chosen in
+/// Settings, an alert, and the timing of rain. Each part comes with its distance from the start and
+/// whether a line goes before it.
+fn lead(item: &Item, said: Words, ink: &Retained<NSColor>) -> (Vec<(Part, f64, bool)>, f64) {
+    let reading = Part::reading(item, ink);
     let mut width = reading.width();
     let mut parts = vec![(reading, 0.0, false)];
-    if full && !item.lines.is_empty() {
-        let words = Part::words(&item.lines, ink);
-        let x = width + LINE_GAP;
-        width = x + words.width();
-        parts.push((words, x, false));
+    let mut add = |part: Part, after_line: bool| {
+        let x = width + if after_line { 2.0 * LINE_GAP } else { LINE_GAP };
+        width = x + part.width();
+        parts.push((part, x, after_line));
+    };
+    if said == Words::All && !item.lines.is_empty() {
+        add(Part::words(&item.lines, ink), false);
     }
-    if let (true, Some((symbol, text))) = (full, &item.hint) {
-        let hint = Part::hint(symbol, text, ink);
-        let x = width + 2.0 * LINE_GAP;
-        width = x + hint.width();
-        parts.push((hint, x, true));
+    if let Some(alert) = &item.alert {
+        add(Part::alert(alert, said, ink), false);
+    }
+    if let (Words::All | Words::Message, Some((symbol, text))) = (said, &item.hint) {
+        // An alert's badge and the message after it belong together.
+        add(Part::hint(symbol, text, ink), item.alert.is_none());
     }
     (parts, width)
 }
@@ -210,10 +239,19 @@ fn lead(item: &Item, full: bool, ink: &Retained<NSColor>) -> (Vec<(Part, f64, bo
 /// The reading with its words, a thin line, and the hours that follow, as one picture. `before`
 /// and `cell` are the room kept for what stands before the hours and for each hour, so that
 /// nothing moves when the places take turns.
-fn strip(item: &Item, full: bool, before: f64, cell: f64, count: usize) -> Retained<NSImage> {
+fn strip(item: &Item, said: Words, before: f64, cell: f64, picks: &[usize]) -> Retained<NSImage> {
+    let count = picks.len();
     let hours = if count == 0 { 0.0 } else { 2.0 * LINE_GAP + cell * count as f64 - HOUR_GAP };
     let width = (before + hours).ceil();
     let plain = item.alert.is_none();
+    let shown: Vec<Hour> = picks.iter().filter_map(|i| item.hours.get(*i).cloned()).collect();
+    let mut spoken = vec![item.text.clone()];
+    if said == Words::All {
+        spoken.extend(item.lines.iter().cloned());
+    }
+    spoken.extend(item.alert.iter().flat_map(|a| [a.lead.clone(), a.sub.clone()]).filter(|s| !s.is_empty()));
+    spoken.extend(item.hint.iter().map(|h| h.1.clone()));
+    spoken.extend(shown.iter().map(|h| format!("{} {}", h.label, h.temp)));
     let drawn = item.clone();
     let handler = block2::RcBlock::new(move |_: NSRect| {
         // macOS colors a picture without colors of its own to suit the menu bar. One with an alert
@@ -223,7 +261,7 @@ fn strip(item: &Item, full: bool, before: f64, cell: f64, count: usize) -> Retai
             NSAppearance::currentDrawingAppearance().bestMatchFromAppearancesWithNames(&names).is_some_and(|n| *n == *NSAppearanceNameDarkAqua)
         };
         let ink = if dark { NSColor::whiteColor() } else { NSColor::blackColor() };
-        for (part, x, after_line) in lead(&drawn, full, &ink).0 {
+        for (part, x, after_line) in lead(&drawn, said, &ink).0 {
             if after_line {
                 line(x - LINE_GAP, &ink);
             }
@@ -232,7 +270,7 @@ fn strip(item: &Item, full: bool, before: f64, cell: f64, count: usize) -> Retai
         if count > 0 {
             line(before + LINE_GAP, &ink);
         }
-        for (i, hour) in drawn.hours.iter().take(count).enumerate() {
+        for (i, hour) in shown.iter().enumerate() {
             Part::hour(hour, &ink).draw(before + 2.0 * LINE_GAP + cell * i as f64);
         }
         Bool::YES
@@ -242,12 +280,7 @@ fn strip(item: &Item, full: bool, before: f64, cell: f64, count: usize) -> Retai
     if !plain {
         image.setCacheMode(NSImageCacheMode::Never); // drawn afresh whenever the bar turns light or dark
     }
-    let mut said = vec![item.text.clone()];
-    if full {
-        said.extend(item.lines.iter().cloned().chain(item.hint.iter().map(|h| h.1.clone())));
-    }
-    said.extend(item.hours.iter().take(count).map(|h| format!("{} {}", h.label, h.temp)));
-    image.setAccessibilityDescription(Some(&NSString::from_str(&said.join(", "))));
+    image.setAccessibilityDescription(Some(&NSString::from_str(&spoken.join(", "))));
     image
 }
 
@@ -257,27 +290,34 @@ fn room(mtm: MainThreadMarker) -> f64 {
     NSScreen::screens(mtm).iter().map(|s| s.frame().size.width * if s.safeAreaInsets().top > 0.0 { 0.2 } else { 0.36 }).fold(f64::INFINITY, f64::min)
 }
 
-/// Draws `item` with its words and hours and returns the width, or nothing if it has neither.
+/// Draws `item` with its words and hours and returns the width, or nothing if it is a bare reading.
 fn draw_strip(button: &NSStatusBarButton, item: &Item, turns: &[Item], mtm: MainThreadMarker) -> Option<f64> {
     let ink = NSColor::blackColor();
     let all = || turns.iter().chain([item]);
-    let widest = |full: bool| all().map(|i| lead(i, full, &ink).1).fold(0.0, f64::max).ceil();
+    let widest = |said: Words| all().map(|i| lead(i, said, &ink).1).fold(0.0, f64::max).ceil();
     let room = room(mtm);
-    let full = MOST.get() > BARE && all().any(|i| !i.lines.is_empty() || i.hint.is_some()) && widest(true) <= room;
-    let before = widest(full);
+    let said = match MOST.get() {
+        LEAST => Words::Badge,
+        BARE => Words::Name,
+        _ => [Words::All, Words::Message, Words::Name].into_iter().find(|w| widest(*w) <= room).unwrap_or(Words::Badge),
+    };
+    let before = widest(said);
     let cell = all().flat_map(|i| &i.hours).map(|h| Part::hour(h, &ink).width()).fold(0.0, f64::max).ceil() + HOUR_GAP;
     let fits = ((room - before - 2.0 * LINE_GAP) / cell).max(0.0) as usize;
-    let count = all().map(|i| i.hours.len()).max().unwrap_or(0).min(fits).min(MOST.get().max(0) as usize);
-    SHOWN.set(if count == 0 && !full { BARE } else { count as i64 });
-    if count == 0 && !full {
+    let picks = hours_in(fits.min(MOST.get().max(0) as usize), all().map(|i| i.hours.len()).max().unwrap_or(0));
+    let count = picks.len();
+    let words = matches!(said, Words::All | Words::Message) && all().any(|i| said == Words::All && !i.lines.is_empty() || i.alert.is_some() || i.hint.is_some());
+    let named = said == Words::Name && all().any(|i| i.alert.as_ref().is_some_and(|a| !a.badge));
+    SHOWN.set(if count > 0 || words { count as i64 } else if named { BARE } else { LEAST });
+    if count == 0 && !words && all().all(|i| i.alert.is_none()) {
         return None;
     }
-    let image = strip(item, full, before, cell, count);
+    let image = strip(item, said, before, cell, &picks);
     button.setTitle(&NSString::new());
     button.setImage(Some(&image));
     button.setImagePosition(NSCellImagePosition::ImageOnly);
     button.setAppearsDisabled(item.dim);
-    crate::trace(format!("menu bar: {count} hours, words={full} before={before} cell={cell}"));
+    crate::trace(format!("menu bar: {count} hours, words={words} ({said:?}) before={before} cell={cell}"));
     Some(image.size().width + ITEM_GAPS)
 }
 
@@ -285,9 +325,9 @@ thread_local! {
     // Used on the main thread only.
     /// What the item shows: the reading, and those of the places that take turns.
     static READING: RefCell<Option<(Item, Vec<Item>)>> = const { RefCell::new(None) };
-    /// How many hours the app in front leaves room for, and how many are drawn; or `BARE`.
+    /// How many hours the app in front leaves room for, and how many are drawn; or `BARE` or `LEAST`.
     static MOST: Cell<i64> = const { Cell::new(i64::MAX) };
-    static SHOWN: Cell<i64> = const { Cell::new(BARE) };
+    static SHOWN: Cell<i64> = const { Cell::new(LEAST) };
     /// Fewer hours did not help; wait for something to change.
     static GAVE_UP: Cell<bool> = const { Cell::new(false) };
     /// The app in front, and what was found to fit beside the menus of the apps so far.
@@ -353,7 +393,7 @@ fn check_room(app: &AppHandle) {
                 return;
             }
             let count = SHOWN.get();
-            if count == BARE {
+            if count == LEAST {
                 // It was not the width: the screen is asleep or locked, or there is no room at all.
                 // Be ready with all of them for when the menu bar can be seen again.
                 crate::trace("menu bar: not visible even with the reading alone".into());
@@ -363,7 +403,7 @@ fn check_room(app: &AppHandle) {
                 redraw(&handle);
                 return;
             }
-            let fewer = if count == 0 { BARE } else { (count - 2).max(0) };
+            let fewer = if count > 0 { (count - 2).max(0) } else { count - 1 };
             crate::trace(format!("menu bar: no room for {count} hours beside {}", FRONT.with_borrow(|f| f.clone())));
             MOST.set(fewer);
             FITS.with_borrow_mut(|f| f.insert(FRONT.with_borrow(|f| f.clone()), (fewer, Instant::now())));

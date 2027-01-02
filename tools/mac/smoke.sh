@@ -116,6 +116,7 @@ cache["60601"]["alerts"] = [{"id": "test", "event": "Winter Storm Warning", "sev
 json.dump(cache, open(sys.argv[1], "w"))
 PY
 open --env WEATHADOCK_LOG=$log --env HTTPS_PROXY=http://127.0.0.1:9 /Applications/WeathaDock.app; sleep 6; shot alert bar
+grep 'words=' $log | tail -1 | grep -q 'words=true' || { grep 'menu bar:' $log | tail -5; fail "The alert is not in words in the menu bar."; }
 stop
 [ -s "$dir/crash.log" ] && fail "The app reported a crash."
 grep -v '^now:' $log | cut -c1-200 | tail -60

@@ -56,7 +56,7 @@ fn compass(deg: &Value) -> Value {
     const NAMES: [&str; 16] = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"];
     num(deg).map(|d| json!(NAMES[((d / 22.5).round() as i64).rem_euclid(16) as usize])).unwrap_or(Value::Null)
 }
-fn local(ms: i64, offset: i32) -> DateTime<FixedOffset> {
+pub(crate) fn local(ms: i64, offset: i32) -> DateTime<FixedOffset> {
     let tz = FixedOffset::east_opt(offset).unwrap_or_else(|| FixedOffset::east_opt(0).unwrap());
     tz.timestamp_millis_opt(ms).single().unwrap_or_else(|| tz.timestamp_millis_opt(0).unwrap())
 }
@@ -275,7 +275,7 @@ pub fn open_meteo_url(lat: f64, lon: f64) -> String {
         "https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}\
 &current=temperature_2m,relative_humidity_2m,is_day,precipitation,weather_code,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m\
 &minutely_15=precipitation,snowfall,weather_code\
-&hourly=temperature_2m,relative_humidity_2m,dew_point_2m,precipitation_probability,precipitation,weather_code,wind_speed_10m,wind_direction_10m,visibility,uv_index,is_day\
+&hourly=temperature_2m,relative_humidity_2m,dew_point_2m,precipitation_probability,precipitation,snowfall,weather_code,wind_speed_10m,wind_direction_10m,visibility,uv_index,is_day\
 &daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,precipitation_probability_max\
 &temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&timezone=auto&timeformat=unixtime&forecast_days=8&forecast_minutely_15=52&past_minutely_15=0"
     )
@@ -439,11 +439,35 @@ fn steps_of(state: &Value) -> Vec<Step> {
     state["minutely"].as_array().into_iter().flatten().filter_map(step).collect()
 }
 
-fn next_precip(kind: Value, is_now: bool, starts: Value, ends: Value, minutes: Value, chance: Value, headline: String) -> Value {
-    json!({ "kind": kind, "isNow": is_now, "startsAt": starts, "endsAt": ends, "minutesUntil": minutes, "chance": chance, "headline": headline })
+/// A chance of precipitation below this is not worth a word: nobody plans around one in ten.
+const SMALL_CHANCE: f64 = 20.0;
+/// Below this the Weather Service does not expect what the 15-minute model shows.
+const DOUBTFUL_CHANCE: f64 = 30.0;
+
+/// A countdown the way it is shown. The model works in quarter hours, so a single minute would
+/// claim more than anyone knows.
+pub(crate) fn minutes_shown(minutes: f64) -> i64 {
+    (((minutes / 5.0).round() as i64) * 5).max(5)
 }
 
+/// The highest chance of precipitation in the hours that touch `from..to`, if it is known.
+fn chance_between(hourly: &[Value], from: i64, to: i64) -> Option<f64> {
+    hourly.iter().filter(|h| time_of(h, "time").is_some_and(|t| t < to && t + HOUR_MS > from)).filter_map(|h| num(&h["precipProb"])).reduce(f64::max)
+}
+
+/// The heads-up about rain or snow. `certainty` tells how far to trust it: "timed" comes from the
+/// 15-minute model, "possible" too but the Weather Service gives it little chance; "likely" (half
+/// or more) and "chance" come from the hourly chance alone, which `chance` then holds.
 fn build_next_precip(steps: &[Step], hourly: &[Value], now: i64, offset: i32) -> Value {
+    let none = json!({ "kind": null, "certainty": null, "isNow": false, "startsAt": null, "endsAt": null, "minutesUntil": null, "chance": null, "headline": "" });
+    let with = |more: Value| {
+        let mut out = none.clone();
+        for (k, v) in more.as_object().into_iter().flatten() {
+            out[k.as_str()] = v.clone();
+        }
+        out
+    };
+
     if let Some(start) = steps.iter().position(|s| s.kind.is_some()) {
         let end = spell_end(steps, start);
         let spell = &steps[start..end.unwrap_or(steps.len())];
@@ -462,27 +486,34 @@ fn build_next_precip(steps: &[Step], hourly: &[Value], now: i64, offset: i32) ->
         let end_ms = end.map(|i| steps[i].ms);
         let is_now = start_ms <= now;
         let minutes = if is_now { 0 } else { ((start_ms - now) as f64 / 60_000.0).round().max(1.0) as i64 };
-        let headline = if is_now {
-            match end_ms {
-                Some(e) => format!("{word} until {}", clock(e, offset)),
-                None => format!("{word} continuing for hours"),
-            }
-        } else if minutes < 60 {
-            format!("{word} starting in {minutes} min")
-        } else {
-            format!("{word} around {}", clock(start_ms, offset))
+        let from = start_ms.max(now);
+        let doubtful = chance_between(hourly, from, end_ms.unwrap_or(i64::MAX).min(from + 2 * HOUR_MS)).is_some_and(|c| c < DOUBTFUL_CHANCE);
+        let headline = match (is_now, end_ms, doubtful) {
+            (true, Some(e), false) => format!("{word} until {}", clock(e, offset)),
+            (true, None, false) => format!("{word} continuing for hours"),
+            (true, Some(e), true) => format!("{word} possible until {}", clock(e, offset)),
+            (true, None, true) => format!("{word} possible for the next hours"),
+            (false, _, true) => format!("{word} possible around {}", clock(start_ms, offset)),
+            (false, _, false) => match minutes_shown(minutes as f64) {
+                m if m < 60 => format!("{word} starting in {m} min"),
+                _ => format!("{word} around {}", clock(start_ms, offset)),
+            },
         };
-        let ends = end_ms.map(|e| json!(iso(e))).unwrap_or(Value::Null);
-        return next_precip(json!(kind), is_now, json!(iso(start_ms)), ends, json!(minutes), Value::Null, headline);
+        return with(json!({
+            "kind": kind, "certainty": if doubtful { "possible" } else { "timed" }, "isNow": is_now, "startsAt": iso(start_ms),
+            "endsAt": end_ms.map(iso), "minutesUntil": minutes, "headline": headline,
+        }));
     }
     // Nothing in the 15-minute data, or no such data: the hourly chance of precipitation speaks,
     // so the headline never says "dry" beside an hour the forecast calls likely wet.
     let horizon = steps.last().map(|l| l.ms + STEP_MS);
     let until = horizon.unwrap_or(now + 12 * HOUR_MS);
-    let likely = hourly
-        .iter()
-        .find(|h| num(&h["precipProb"]).unwrap_or(0.0) >= 50.0 && time_of(h, "time").map_or(false, |t| t + HOUR_MS > now && t < until));
-    if let Some(h) = likely {
+    let ahead = || hourly.iter().filter(|h| time_of(h, "time").map_or(false, |t| t + HOUR_MS > now && t < until));
+    let chance = |h: &Value| num(&h["precipProb"]).unwrap_or(0.0);
+    // The first hour that is likely wet, or else the one with the highest chance worth a word.
+    let likely = ahead().find(|h| chance(h) >= 50.0);
+    let wettest = || ahead().filter(|h| chance(h) >= SMALL_CHANCE).fold(None, |best: Option<&Value>, h| if best.map_or(true, |b| chance(h) > chance(b)) { Some(h) } else { best });
+    if let Some(h) = likely.or_else(wettest) {
         let kind = match h["icon"].as_str().unwrap_or("") {
             "snow" => "snow",
             "sleet" => "mix",
@@ -494,12 +525,15 @@ fn build_next_precip(steps: &[Step], hourly: &[Value], now: i64, offset: i32) ->
         let word = kind_word(kind);
         let ms = time_of(h, "time").unwrap_or(now);
         let prob = num(&h["precipProb"]).unwrap_or(0.0).round() as i64;
+        let said = if likely.is_some() { format!("{word} likely") } else { format!("Chance of {}", word.to_lowercase()) };
         let (minutes, headline) = if ms <= now {
-            (0, format!("{word} likely this hour ({prob}%)"))
+            (0, format!("{said} this hour ({prob}%)"))
         } else {
-            (((ms - now) as f64 / 60_000.0).round() as i64, format!("{word} likely around {} ({prob}%)", clock(ms, offset)))
+            (((ms - now) as f64 / 60_000.0).round() as i64, format!("{said} around {} ({prob}%)", clock(ms, offset)))
         };
-        return next_precip(json!(kind), false, h["time"].clone(), Value::Null, json!(minutes), json!(prob), headline);
+        return with(json!({
+            "kind": kind, "certainty": if likely.is_some() { "likely" } else { "chance" }, "startsAt": h["time"], "minutesUntil": minutes, "chance": prob, "headline": headline,
+        }));
     }
     let headline = match horizon {
         Some(end) => match ((end - now) as f64 / HOUR_MS as f64).round() as i64 {
@@ -509,7 +543,7 @@ fn build_next_precip(steps: &[Step], hourly: &[Value], now: i64, offset: i32) ->
         None if hourly.is_empty() => "Precipitation timing unavailable".to_string(),
         None => "No precipitation expected in the next 12 hours".to_string(),
     };
-    next_precip(Value::Null, false, Value::Null, Value::Null, Value::Null, Value::Null, headline)
+    with(json!({ "headline": headline }))
 }
 
 /// The Weather Service says "Sunny" by the clock (6 AM to 6 PM); once the sun is down the
@@ -525,6 +559,14 @@ fn build_hourly(nws: Option<&NwsData>, om: Option<&Value>, now: i64) -> Vec<Valu
         let key = ms.div_euclid(HOUR_MS) * 3600;
         h?.get("time")?.as_array()?.iter().position(|t| num(t).map(|n| n as i64) == Some(key))
     };
+    // Open-Meteo's hourly amounts are the "preceding hour sum": what is stamped 5 PM fell from
+    // 4 to 5 PM and belongs to the row of 4 PM. Snow is given as its depth, in the unit it names.
+    let amounts = |ms: i64| -> (Value, Value) {
+        let Some((h, i)) = h.zip(om_index(ms + HOUR_MS)) else { return (Value::Null, Value::Null) };
+        let inches = if om.is_some_and(|o| o["hourly_units"]["snowfall"] == "cm") { 1.0 / 2.54 } else { 1.0 };
+        let snow = num(&at(h, "snowfall", i)).map(|n| round_to(n * inches, 2)).filter(|n| *n > 0.0);
+        (opt(num(&at(h, "precipitation", i))), opt(snow))
+    };
     let mut out = Vec::new();
     if let Some(n) = nws.filter(|n| !n.hourly.is_empty()) {
         // Forecast rows are the Weather Service's: temperature, words, and the picture that goes
@@ -533,10 +575,9 @@ fn build_hourly(nws: Option<&NwsData>, om: Option<&Value>, now: i64) -> Vec<Valu
             let Some(t) = time_of(p, "startTime").filter(|t| near(*t, now) && *t >= hour_start) else { continue };
             let from_om = h.zip(om_index(t));
             let mut is_day = p["isDaytime"].as_bool().unwrap_or(false);
-            let mut amount = Value::Null;
+            let (amount, snow) = amounts(t);
             if let Some((h, i)) = from_om {
                 is_day = num(&at(h, "is_day", i)).map_or(is_day, |d| d == 1.0);
-                amount = opt(num(&at(h, "precipitation", i)));
             }
             let mut words = p["shortForecast"].as_str().unwrap_or("").to_string();
             if !is_day {
@@ -554,7 +595,7 @@ fn build_hourly(nws: Option<&NwsData>, om: Option<&Value>, now: i64) -> Vec<Valu
             out.push(json!({
                 "time": iso(t), "temp": round(&p["temperature"]), "feelsLike": feels(num(&p["temperature"]), num(&wind), humidity),
                 "icon": icon, "isDay": is_day, "condition": words,
-                "precipProb": opt(num(&p["probabilityOfPrecipitation"]["value"])), "precipAmount": amount,
+                "precipProb": opt(num(&p["probabilityOfPrecipitation"]["value"])), "precipAmount": amount, "snowAmount": snow,
                 "windSpeed": wind, "windDir": p["windDirection"].as_str(),
                 "humidity": opt(humidity), "dewPoint": c_to_f(&p["dewpoint"]["value"]),
             }));
@@ -569,11 +610,12 @@ fn build_hourly(nws: Option<&NwsData>, om: Option<&Value>, now: i64) -> Vec<Valu
             let Some(ms) = stamp_ms(t, now).filter(|ms| *ms >= hour_start) else { continue };
             let (icon, words) = wmo(code_of(&at(h, "weather_code", i)));
             let humidity = num(&at(h, "relative_humidity_2m", i));
+            let (amount, snow) = amounts(ms);
             out.push(json!({
                 "time": iso(ms), "temp": round(&at(h, "temperature_2m", i)),
                 "feelsLike": feels(num(&at(h, "temperature_2m", i)), num(&at(h, "wind_speed_10m", i)), humidity),
                 "icon": icon, "isDay": num(&at(h, "is_day", i)) == Some(1.0), "condition": words,
-                "precipProb": opt(num(&at(h, "precipitation_probability", i))), "precipAmount": opt(num(&at(h, "precipitation", i))),
+                "precipProb": opt(num(&at(h, "precipitation_probability", i))), "precipAmount": amount, "snowAmount": snow,
                 "windSpeed": round(&at(h, "wind_speed_10m", i)), "windDir": compass(&at(h, "wind_direction_10m", i)),
                 "humidity": opt(humidity), "dewPoint": round(&at(h, "dew_point_2m", i)),
             }));
@@ -747,9 +789,35 @@ fn build_alerts(features: &[Value], now: i64) -> Vec<Value> {
             })
         })
         .collect();
-    // Most severe first; among equals, what is happening now before what may happen later.
-    out.sort_by_key(|a| (rank(&a["severity"], &SEVERITY), rank(&a["urgency"], &URGENCY), rank(&a["certainty"], &CERTAINTY)));
+    sort_alerts(&mut out, now);
     out
+}
+
+/// How much an alert asks of the person right now, 0 the most. A warning means "act", a watch
+/// "be ready", and a watch is often rated more severe than the warning beside it (a Tornado Watch
+/// is Extreme, a Severe Thunderstorm Warning only Severe), so the rating alone would put the lesser
+/// one first.
+///
+/// 0: a warning in effect. 1: a tornado or severe thunderstorm watch in effect, which has hours
+/// and not days to run. 2: a warning for later. 3: an advisory or statement in effect.
+/// 4: everything else, such as a watch for a storm days away.
+pub(crate) fn alert_step(alert: &Value, now: i64) -> u8 {
+    let event = alert["event"].as_str().unwrap_or("").to_lowercase();
+    let started = time_of(alert, "onset").map_or(true, |t| t <= now + 10 * 60_000);
+    let serious = rank(&alert["severity"], &SEVERITY) <= 1;
+    let warning = event.contains("warning") || event.contains("emergency") || (serious && alert["urgency"] == "Immediate");
+    match (warning, started) {
+        (true, true) => 0,
+        (true, false) => 2,
+        (false, true) if event == "tornado watch" || event == "severe thunderstorm watch" => 1,
+        (false, true) if !event.contains("watch") && !event.contains("outlook") && rank(&alert["severity"], &SEVERITY) <= 2 => 3,
+        _ => 4,
+    }
+}
+
+/// What asks for action first; among equals the most severe, then the most urgent.
+fn sort_alerts(alerts: &mut [Value], now: i64) {
+    alerts.sort_by_key(|a| (alert_step(a, now), rank(&a["severity"], &SEVERITY), rank(&a["urgency"], &URGENCY), rank(&a["certainty"], &CERTAINTY)));
 }
 
 /// Events whose name does not say what the weather is ("Special Weather Statement").
@@ -1365,7 +1433,7 @@ fn sync_now_row(hourly: &mut Vec<Value>, current: &Value, now: i64) {
         return;
     }
     if first > hour_start {
-        hourly.insert(0, json!({ "time": iso(hour_start), "precipProb": null, "precipAmount": null }));
+        hourly.insert(0, json!({ "time": iso(hour_start), "precipProb": null, "precipAmount": null, "snowAmount": null }));
         hourly.truncate(48);
     }
     for key in NOW_KEYS {
@@ -1437,7 +1505,7 @@ pub fn build_state(loc: &Value, nws: Option<&NwsData>, om: Option<&Value>, readi
 
     let mut missing = Vec::new();
     if forecast.is_none() {
-        missing.push("National Weather Service");
+        missing.push("The National Weather Service");
     }
     if om.is_none() {
         missing.push("Open-Meteo");
@@ -1524,6 +1592,7 @@ pub fn advance(state: &Value, now: i64) -> Option<Value> {
     steps.retain(|s| s.ms + STEP_MS > now);
     let mut alerts = list("alerts");
     alerts.retain(|a| !alert_over(a, now));
+    sort_alerts(&mut alerts, now); // one that was still to come may have begun
 
     let today = local_date(now, offset);
     let mut daily = list("daily");
@@ -1627,7 +1696,7 @@ pub fn empty_state(status: &str, error: Option<&str>, loc: Option<&Value>) -> Va
         "status": status, "error": error, "stale": false, "updatedAt": null,
         "sources": { "nws": false, "openMeteo": false, "alerts": false },
         "location": location, "current": null, "today": null,
-        "nextPrecip": { "kind": null, "isNow": false, "startsAt": null, "endsAt": null, "minutesUntil": null, "chance": null, "headline": "" },
+        "nextPrecip": { "kind": null, "certainty": null, "isNow": false, "startsAt": null, "endsAt": null, "minutesUntil": null, "chance": null, "headline": "" },
         "minutely": [], "hourly": [], "daily": [], "alerts": [],
     })
 }

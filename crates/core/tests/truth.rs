@@ -203,6 +203,65 @@ fn never_dry_beside_an_hour_the_forecast_calls_likely_wet() {
     let np = &state(Some(&n), Some(&o), NOW)["nextPrecip"];
     assert_eq!(np["headline"], "Rain likely around 5 PM (70%)");
     assert_eq!((np["kind"].as_str(), np["chance"].as_i64(), np["isNow"].as_bool()), (Some("rain"), Some(70), Some(false)));
+    assert_eq!(np["certainty"], "likely");
+}
+
+#[test]
+fn a_fair_chance_of_rain_is_not_called_dry() {
+    let (mut n, o) = (nws(NOW), open_meteo(NOW));
+    for (i, chance) in [(2, 20), (3, 45), (4, 45), (5, 30)] {
+        n.hourly[i]["probabilityOfPrecipitation"]["value"] = json!(chance);
+        n.hourly[i]["shortForecast"] = json!("Chance Rain Showers");
+    }
+    let np = &state(Some(&n), Some(&o), NOW)["nextPrecip"];
+    assert_eq!(np["headline"], "Chance of rain around 5 PM (45%)", "the first of the wettest hours");
+    assert_eq!((np["kind"].as_str(), np["certainty"].as_str(), np["chance"].as_i64()), (Some("rain"), Some("chance"), Some(45)));
+    for i in 2..6 {
+        n.hourly[i]["probabilityOfPrecipitation"]["value"] = json!(19);
+    }
+    assert_eq!(state(Some(&n), Some(&o), NOW)["nextPrecip"]["headline"], "Dry for the next 12 hours");
+}
+
+#[test]
+fn rain_the_weather_service_does_not_expect_is_only_possible() {
+    let (mut n, mut o) = (nws(NOW), open_meteo(NOW));
+    for i in 8..12 {
+        o["minutely_15"]["precipitation"][i] = json!(0.02);
+    }
+    let says = |n: &NwsData, o: &Value| state(Some(n), Some(o), NOW)["nextPrecip"].clone();
+    let np = says(&n, &o);
+    assert_eq!((np["headline"].as_str(), np["certainty"].as_str()), (Some("Rain possible around 3:45 PM"), Some("possible")));
+    for h in &mut n.hourly {
+        h["probabilityOfPrecipitation"]["value"] = json!(30);
+    }
+    let np = says(&n, &o);
+    assert_eq!((np["headline"].as_str(), np["certainty"].as_str()), (Some("Rain around 3:45 PM"), Some("timed")));
+    // Nothing known about the chance is no reason to doubt the model.
+    for h in &mut n.hourly {
+        h["probabilityOfPrecipitation"]["value"] = Value::Null;
+    }
+    assert_eq!(says(&n, &o)["certainty"], "timed");
+}
+
+#[test]
+fn snow_is_given_as_its_depth_in_the_hour_it_falls() {
+    let (n, mut o) = (nws(NOW), open_meteo(NOW));
+    let count = o["hourly"]["time"].as_array().unwrap().len();
+    o["hourly"]["precipitation"] = json!(vec![0.0; count]);
+    o["hourly"]["snowfall"] = json!(vec![0.0; count]);
+    // Stamped two hours after the present one: it fell in the hour before that.
+    let hour = hour_start(NOW) / 1000;
+    let i = o["hourly"]["time"].as_array().unwrap().iter().position(|t| t.as_i64() == Some(hour + 7200)).unwrap();
+    o["hourly"]["precipitation"][i] = json!(0.1);
+    o["hourly"]["snowfall"][i] = json!(2.54);
+    o["hourly_units"] = json!({ "snowfall": "cm" });
+    for source in [Some(&n), None] {
+        let s = state(source, Some(&o), NOW);
+        assert_eq!((&s["hourly"][1]["precipAmount"], &s["hourly"][1]["snowAmount"]), (&json!(0.1), &json!(1.0)));
+        assert!(s["hourly"][2]["snowAmount"].is_null(), "no snow is no amount");
+    }
+    o["hourly_units"] = json!({ "snowfall": "inch" });
+    assert_eq!(state(Some(&n), Some(&o), NOW)["hourly"][1]["snowAmount"], 2.54);
 }
 
 #[test]
@@ -218,7 +277,7 @@ fn a_lone_trace_of_rain_is_not_announced() {
     assert_eq!(state(Some(&n), Some(&o), NOW)["nextPrecip"]["kind"], "rain");
     o["minutely_15"]["precipitation"][6] = json!(0.0);
     o["minutely_15"]["precipitation"][5] = json!(0.04);
-    assert_eq!(state(Some(&n), Some(&o), NOW)["nextPrecip"]["headline"], "Rain starting in 53 min");
+    assert_eq!(state(Some(&n), Some(&o), NOW)["nextPrecip"]["headline"], "Rain possible around 3 PM");
 }
 
 #[test]
@@ -328,6 +387,7 @@ fn the_display_follows_the_clock_without_new_data() {
     n.alerts = Some(vec![alert("short", "Dense Fog Advisory", "Minor", NOW + 2 * HOUR), alert("long", "Wind Advisory", "Minor", NOW + 9 * HOUR)]);
     for i in 0..48 {
         n.hourly[i]["temperature"] = json!(54 - i as i64);
+        n.hourly[i]["probabilityOfPrecipitation"]["value"] = json!(60);
     }
     o["minutely_15"]["precipitation"][14] = json!(0.05); // stamped 5:30, so rain from 5:15 PM
     o["minutely_15"]["precipitation"][15] = json!(0.05);
@@ -348,7 +408,7 @@ fn the_display_follows_the_clock_without_new_data() {
     assert!(s["current"]["uvIndex"].is_null() && s["current"]["pressure"].is_null(), "old readings are not passed off as current");
     assert_now_row_matches(&s);
     assert_eq!(s["hourly"].as_array().unwrap().len(), 45);
-    assert_eq!(s["nextPrecip"]["headline"], "Rain starting in 8 min");
+    assert_eq!(s["nextPrecip"]["headline"], "Rain starting in 10 min");
     assert!(s["minutely"].as_array().unwrap().iter().all(|m| m["time"].as_str().unwrap() >= "2026-11-18T23:00:00.000Z"));
     assert_eq!(s["alerts"].as_array().unwrap().len(), 1, "the advisory that ended at 4:07 PM is gone");
     assert_eq!(s["alerts"][0]["id"], "long");
@@ -389,7 +449,7 @@ fn alerts_are_ordered_and_say_when_they_could_not_be_checked() {
     n.alerts = Some(vec![alert("m", "Wind Advisory", "Minor", NOW + 5 * HOUR), watch, over, update]);
     let s = state(Some(&n), Some(&o), NOW);
     let ids: Vec<&str> = s["alerts"].as_array().unwrap().iter().map(|a| a["id"].as_str().unwrap()).collect();
-    assert_eq!(ids, ["u2", "w", "m"], "most severe first, happening now before possible later, ended ones dropped");
+    assert_eq!(ids, ["u2", "w", "m"], "what asks for action first, ended ones dropped");
     assert_eq!(s["alerts"][0]["replaces"], json!(["u1", "https://api.weather.gov/alerts/u1"]));
     assert_eq!(s["sources"], json!({ "nws": true, "openMeteo": true, "alerts": true }));
 
@@ -411,7 +471,7 @@ fn alerts_are_ordered_and_say_when_they_could_not_be_checked() {
     let s = state(Some(&only_alerts), Some(&o), NOW);
     assert_eq!(s["sources"], json!({ "nws": false, "openMeteo": true, "alerts": true }));
     assert_eq!(s["alerts"][0]["id"], "x");
-    assert_eq!(s["error"], "National Weather Service did not respond. Showing what is available.");
+    assert_eq!(s["error"], "The National Weather Service did not respond. Showing what is available.");
     assert!(build_state(&place(), Some(&only_alerts), None, None, NOW, &Value::Null).is_none(), "alerts alone are not a forecast");
 
     // Between refreshes only the alerts are asked for, and put into the forecast already shown.
@@ -421,6 +481,28 @@ fn alerts_are_ordered_and_say_when_they_could_not_be_checked() {
     assert_eq!((&warned["hourly"], &warned["updatedAt"]), (&quiet["hourly"], &quiet["updatedAt"]));
     let loading = weathadock_core::weather::empty_state("loading", None, None);
     assert_eq!(with_alerts(&loading, &[], NOW), loading);
+}
+
+#[test]
+fn what_asks_for_action_now_leads() {
+    // As the Weather Service rates them: a Tornado Watch outranks a Severe Thunderstorm Warning.
+    let mut all = Vec::new();
+    for (event, severity, urgency, onset) in [
+        ("Winter Storm Watch", "Severe", "Future", 50), ("Hydrologic Outlook", "Minor", "Future", -1), ("Winter Weather Advisory", "Moderate", "Expected", -1),
+        ("High Wind Warning", "Severe", "Expected", 8), ("Flood Watch", "Severe", "Future", -3), ("Tornado Watch", "Extreme", "Future", -2), ("Severe Thunderstorm Warning", "Severe", "Immediate", -1),
+    ] {
+        let mut a = alert(event, event, severity, NOW + 80 * HOUR);
+        a["properties"]["urgency"] = json!(urgency);
+        a["properties"]["onset"] = json!(local_iso(NOW + onset * HOUR));
+        all.push(a);
+    }
+    let n = NwsData { alerts: Some(all), ..nws(NOW) };
+    let order = |s: &Value| s["alerts"].as_array().unwrap().iter().map(|a| a["event"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let s = state(Some(&n), Some(&open_meteo(NOW)), NOW);
+    assert_eq!(order(&s), ["Severe Thunderstorm Warning", "Tornado Watch", "High Wind Warning", "Winter Weather Advisory", "Winter Storm Watch", "Flood Watch", "Hydrologic Outlook"]);
+    // The clock alone moves a warning up once it begins.
+    let later = advance(&s, NOW + 9 * HOUR).unwrap();
+    assert_eq!(order(&later)[..2], ["Severe Thunderstorm Warning", "High Wind Warning"]);
 }
 
 #[test]

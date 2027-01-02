@@ -94,7 +94,7 @@
 
   /* What the forecast on screen lacks: a service that did not answer, alerts that were not checked.
      '' when nothing is missing, and for old data, which says so itself. */
-  function span(v, range) { return range && range[0] !== range[1] ? range[0] + '–' + deg(range[1]) : deg(v); }
+  function span(v, range) { return range && range[0] !== range[1] ? whole(range[0]) + (range[0] < 0 || range[1] < 0 ? ' to ' : '–') + deg(range[1]) : deg(v); }
   function gaps(s) {
     if (!s || !s.current || s.stale) return '';
     return [s.error || '', s.sources && s.sources.alerts === false ? 'Weather alerts couldn\u2019t be checked.' : ''].filter(Boolean).join(' ');

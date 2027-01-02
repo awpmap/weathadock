@@ -100,7 +100,7 @@ type WeatherState = {
   error: string | null                   // human readable; may be set with status 'ok' + stale true
   stale: boolean                         // last refresh failed, showing older data
   updatedAt: string | null               // ISO
-  sources: { nws: boolean, openMeteo: boolean }   // which sources answered on the last refresh
+  sources: { nws: boolean, nwsDaily: boolean, openMeteo: boolean }   // which sources answered on the last refresh (revision 14)
   location: { zip: string, city: string, state: string, lat: number, lon: number, timeZone: string } | null
   current: {
     temp: number | null                  // all temps °F, already rounded
@@ -228,19 +228,20 @@ Settings copy must present it as a choice between "Tray temperature" and "Taskba
 ```ts
 type UpdateState = {
   version: string                       // running version, e.g. "1.0.0"
-  status: 'unsupported' | 'idle' | 'checking' | 'downloading' | 'ready' | 'up-to-date' | 'error'
+  status: 'unsupported' | 'idle' | 'checking' | 'available' | 'downloading' | 'up-to-date' | 'error'
   newVersion: string | null, percent: number | null, error: string | null, checkedAt: string | null
 }
 sky.getUpdateState(): Promise<UpdateState>
 sky.onUpdateState(cb: (u: UpdateState) => void): void
-sky.checkForUpdates(): Promise<UpdateState>   // downloads automatically when one is found
-sky.installUpdate(): void                     // only when status is 'ready': restarts into the new version
+sky.checkForUpdates(): Promise<UpdateState>   // only looks; nothing is downloaded
+sky.installUpdate(): void                     // only when 'available': downloads it and restarts into it
 ```
 Settings gets an "Updates" group: current version, a "Check for updates" button, live status
-(checking, downloading NN%, up to date as of time, error text), and a prominent "Restart to update"
-button when `ready`. `unsupported` means this copy cannot update itself (development run or the
-plain zip): say "Updates are available in the installed version" and hide the buttons. When
-`ready`, also show a small unobtrusive "Update ready" affordance in the detail window chrome.
+(checking, downloading NN%, up to date as of time, error text), and a prominent "Update now" button
+when `available`, which is the person's word to download and install it. `unsupported` means this copy
+cannot update itself (development run or the plain zip): say "Updates are available in the installed
+version" and hide the buttons. When `available`, also show a small unobtrusive "Update available"
+button in the detail window chrome. Until 1.1.38 a check downloaded what it found (`ready`).
 
 ---
 
@@ -494,3 +495,16 @@ What main guarantees, and what the pages must keep to:
 - **`outlook[].highRange` and `lowRange`** are `[low end, high end]`: 8 in 10 of the 51 runs of the
   European ensemble (Open-Meteo, asked every 6 hours) fall inside. `high` and `low` are then the
   middle of the runs. They are missing when the ensemble did not answer.
+
+## Revision 14: pauses, strength, kept forecasts
+
+- **`nextPrecip`** gains `intensity` (`light` | `heavy` | null), and `resumesAt` and `resumesKind`: after
+  `endsAt` it falls again from then on, so do not say that it ends. With `isNow` true and `kind` null only
+  a trace is falling: say nothing of "no rain expected".
+- **`sources.nws`** is true when both the daily and the hourly forecast came; `sources.nwsDaily` says who
+  the days ahead are from. When a service does not answer, its last forecast is shown for up to two
+  hours. Its source is then still false, and `error` says from when the forecast is.
+- **Alerts** are called by their `topic` when they have one, with `event` in the line below.
+- **`strip`**: a warning for later, or one that lasts for more than 12 hours, gives way to rain or snow
+  within 90 minutes. One for a danger that strikes within minutes (tornado, severe thunderstorm, flash
+  flood) never does.

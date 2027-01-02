@@ -1,7 +1,8 @@
-//! In-app updates from GitHub Releases. The app asks GitHub for the latest release, downloads
-//! its installer over HTTPS, checks it against the SHA-256 GitHub publishes for the file, and
-//! runs it when the person chooses "Restart to update". On a Mac the download is the app itself,
-//! packed; it is unpacked, checked and put in the place of the running copy.
+//! In-app updates from GitHub Releases. The app asks GitHub for the latest release and says when
+//! there is a newer one. Nothing is downloaded until the person chooses "Update now": then it fetches
+//! the installer over HTTPS, checks it against the SHA-256 GitHub publishes for the file, and runs
+//! it. On a Mac the download is the app itself, packed; it is unpacked, checked and put in the place
+//! of the running copy.
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -28,14 +29,23 @@ struct UpdateState {
     percent: Option<u32>,
     error: Option<String>,
     checked_at: Option<String>,
-    installer: Option<PathBuf>,
+    found: Option<Package>,
+}
+
+/// The file of a newer release, as GitHub describes it.
+#[derive(Clone)]
+struct Package {
+    version: String,
+    url: String,
+    sha256: Option<String>,
+    size: u64,
 }
 
 impl Default for UpdateState {
     fn default() -> Self {
         // Development builds have no installer to replace.
         let status = if cfg!(debug_assertions) || !can_update() { "unsupported" } else { "idle" };
-        UpdateState { status, new_version: None, percent: None, error: None, checked_at: None, installer: None }
+        UpdateState { status, new_version: None, percent: None, error: None, checked_at: None, found: None }
     }
 }
 
@@ -77,9 +87,10 @@ impl Updater {
         })
     }
 
-    pub fn is_ready(&self) -> Option<String> {
+    /// The newer version that waits for the person's word.
+    pub fn available(&self) -> Option<String> {
         let s = self.state.lock().unwrap();
-        (s.status == "ready").then(|| s.new_version.clone().unwrap_or_default())
+        (s.status == "available").then(|| s.new_version.clone().unwrap_or_default())
     }
 
     fn set(&self, app: &AppHandle, change: impl FnOnce(&mut UpdateState)) {
@@ -87,10 +98,18 @@ impl Updater {
         let _ = app.emit("sky:updateState", self.public(app));
     }
 
-    /// Check for a newer release and download it. Safe to call at any time.
+    fn fail(&self, app: &AppHandle, message: String) {
+        self.set(app, |s| {
+            s.status = "error";
+            s.error = Some(message.chars().take(200).collect());
+            s.found = None;
+        });
+    }
+
+    /// See whether there is a newer release, and no more. Safe to call at any time.
     pub async fn check(&self, app: &AppHandle) -> Value {
         let status = self.state.lock().unwrap().status;
-        if status == "unsupported" || status == "ready" {
+        if status == "unsupported" {
             return self.public(app);
         }
         let Ok(_guard) = self.busy.try_lock() else { return self.public(app) };
@@ -98,18 +117,43 @@ impl Updater {
             s.status = "checking";
             s.error = None;
         });
-        if let Err(message) = self.run(app).await {
-            self.set(app, |s| {
-                s.status = "error";
-                s.error = Some(message.chars().take(200).collect());
-            });
+        match self.look(app).await {
+            // One found earlier still waits: a check without an answer does not take it back.
+            Err(_) if self.state.lock().unwrap().found.is_some() => self.set(app, |s| s.status = "available"),
+            Err(message) => self.fail(app, message),
+            Ok(found) => self.set(app, |s| {
+                s.status = if found.is_some() { "available" } else { "up-to-date" };
+                s.new_version = found.as_ref().map(|p| p.version.clone());
+                s.percent = None;
+                s.checked_at = Some(now_iso());
+                s.found = found;
+            }),
         }
         self.public(app)
     }
 
-    async fn run(&self, app: &AppHandle) -> Result<(), String> {
-        // No installer is waiting to be run at this point, so whatever is in the folder has
-        // already been installed or was never used. Each one is several megabytes.
+    /// Download the release found by the last check, install it and restart. The person asked for it.
+    pub async fn update(&self, app: &AppHandle) {
+        let Ok(_guard) = self.busy.try_lock() else { return };
+        let Some(package) = self.state.lock().unwrap().found.clone() else { return };
+        self.set(app, |s| {
+            s.status = "downloading";
+            s.error = None;
+            s.percent = Some(0);
+        });
+        let done = match self.download(app, &package).await {
+            Ok(file) => install(app, &file),
+            Err(message) => Err(message),
+        };
+        if let Err(message) = done {
+            self.fail(app, message);
+        }
+    }
+
+    /// The package of the latest release, when that is newer than this app.
+    async fn look(&self, app: &AppHandle) -> Result<Option<Package>, String> {
+        // Whatever is in the folder has already been installed or was never used. Each one is
+        // several megabytes.
         if let Ok(cache) = app.path().app_cache_dir() {
             clear_old_installers(&cache.join("updates")).await;
         }
@@ -129,12 +173,7 @@ impl Updater {
         let latest = release["tag_name"].as_str().unwrap_or("").trim_start_matches('v').to_string();
         let current = app.package_info().version.to_string();
         if latest.is_empty() || version_parts(&latest) <= version_parts(&current) {
-            self.set(app, |s| {
-                s.status = "up-to-date";
-                s.new_version = None;
-                s.checked_at = Some(now_iso());
-            });
-            return Ok(());
+            return Ok(None);
         }
         let asset = release["assets"]
             .as_array()
@@ -144,29 +183,29 @@ impl Updater {
         // The Mac app is added to a release a few minutes after the Windows one, and a release
         // can be for Windows alone: neither is anything to report.
         if cfg!(target_os = "macos") && asset.is_none() {
-            self.set(app, |s| {
-                s.status = "up-to-date";
-                s.checked_at = Some(now_iso());
-            });
-            return Ok(());
+            return Ok(None);
         }
         let asset = asset.ok_or("The new release has no installer attached yet. Try again in a few minutes.")?;
         let url = asset["browser_download_url"].as_str().ok_or("The release is missing its download link.")?;
         if !url.starts_with("https://github.com/awpmap/weathadock/releases/download/") {
             return Err("The release points at an unexpected download address.".into());
         }
-        let expected = asset["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).map(str::to_lowercase);
-        let total = asset["size"].as_u64().unwrap_or(0);
-        self.set(app, |s| {
-            s.status = "downloading";
-            s.new_version = Some(latest.clone());
-            s.percent = Some(0);
-        });
+        Ok(Some(Package {
+            version: latest,
+            url: url.into(),
+            sha256: asset["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).map(str::to_lowercase),
+            size: asset["size"].as_u64().unwrap_or(0),
+        }))
+    }
 
+    /// Fetch and check a package. The answer is what to install.
+    async fn download(&self, app: &AppHandle, package: &Package) -> Result<PathBuf, String> {
+        let net = app.state::<crate::net::Net>();
+        let total = package.size;
         // Installers are large, so this request gets its own generous timeout.
         let mut res = net
             .client()
-            .get(url)
+            .get(&package.url)
             .timeout(std::time::Duration::from_secs(600))
             .send()
             .await
@@ -188,8 +227,8 @@ impl Updater {
             }
         }
         let actual = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>();
-        match expected {
-            Some(e) if e != actual => return Err("The downloaded update did not match its published checksum, so it was discarded.".into()),
+        match &package.sha256 {
+            Some(e) if *e != actual => return Err("The downloaded update did not match its published checksum, so it was discarded.".into()),
             Some(_) => {}
             None => {
                 if total > 0 && bytes.len() as u64 != total {
@@ -201,52 +240,37 @@ impl Updater {
         let unsaved = "The update couldn’t be saved to disk.";
         let dir = app.path().app_cache_dir().map_err(|_| unsaved)?.join("updates");
         tokio::fs::create_dir_all(&dir).await.map_err(|_| unsaved)?;
-        let file = dir.join(format!("WeathaDock-{latest}{PACKAGE}"));
+        let file = dir.join(format!("WeathaDock-{}{PACKAGE}", package.version));
         tokio::fs::write(&file, &bytes).await.map_err(|_| unsaved)?;
         #[cfg(target_os = "macos")]
         let file = unpack(&file).ok_or("The downloaded update is damaged, so it was discarded.")?;
-        self.set(app, |s| {
-            s.status = "ready";
-            s.percent = Some(100);
-            s.checked_at = Some(now_iso());
-            s.installer = Some(file);
-        });
-        Ok(())
+        Ok(file)
     }
+}
 
-    /// Put the new app in the place of this one, start it and quit.
-    #[cfg(target_os = "macos")]
-    pub fn install(&self, app: &AppHandle) {
-        use crate::macos;
-        let fresh = self.state.lock().unwrap().installer.clone();
-        let (Some(fresh), Some(home)) = (fresh, macos::bundle()) else { return };
-        match macos::replace_app(&home, &fresh).and_then(|_| macos::relaunch(&home)) {
-            Ok(_) => app.exit(0),
-            Err(e) => self.set(app, |s| {
-                s.status = "error";
-                crate::trace(format!("update: the app was not replaced: {e}"));
-                s.error = Some("macOS didn’t let WeathaDock replace itself. Download the new version from its GitHub page instead.".into());
-                s.installer = None;
-            }),
-        }
-    }
+/// Put the new app in the place of this one, start it and quit.
+#[cfg(target_os = "macos")]
+fn install(app: &AppHandle, fresh: &std::path::Path) -> Result<(), String> {
+    use crate::macos;
+    let home = macos::bundle().ok_or("WeathaDock could not find itself on this Mac.")?;
+    macos::replace_app(&home, fresh).and_then(|_| macos::relaunch(&home)).map_err(|e| {
+        crate::trace(format!("update: the app was not replaced: {e}"));
+        "macOS didn’t let WeathaDock replace itself. Download the new version from its GitHub page instead.".to_string()
+    })?;
+    app.exit(0);
+    Ok(())
+}
 
-    /// Run the downloaded installer (passive mode, relaunch afterwards) and quit.
-    #[cfg(not(target_os = "macos"))]
-    pub fn install(&self, app: &AppHandle) {
-        let installer = self.state.lock().unwrap().installer.clone();
-        let Some(path) = installer else { return };
-        match std::process::Command::new(&path).args(["/P", "/R"]).spawn() {
-            Ok(_) => app.exit(0),
-            Err(e) => self.set(app, |s| {
-                s.status = "error";
-                // the system's own error text means nothing to a person; it goes to the log
-                crate::trace(format!("update: installer did not start: {e}"));
-                s.error = Some("Couldn’t start the update. Try again from Settings.".into());
-                s.installer = None;
-            }),
-        }
-    }
+/// Run the downloaded installer (passive mode, relaunch afterwards) and quit.
+#[cfg(not(target_os = "macos"))]
+fn install(app: &AppHandle, installer: &std::path::Path) -> Result<(), String> {
+    std::process::Command::new(installer).args(["/P", "/R"]).spawn().map_err(|e| {
+        // the system's own error text means nothing to a person; it goes to the log
+        crate::trace(format!("update: installer did not start: {e}"));
+        "Couldn’t start the update. Try again from Settings.".to_string()
+    })?;
+    app.exit(0);
+    Ok(())
 }
 
 /// Unpack a downloaded app beside its archive and check that its seal is whole.

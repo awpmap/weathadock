@@ -119,6 +119,7 @@ html[data-sky="night-snow"] { --sky: linear-gradient(180deg, #1e2c42 0%, #182335
 .bar.is-docked .bar-mid { opacity: 1; transform: none; }
 .bar-mid .wx { font-size: 1.35rem; }
 .bar-mid .mid-hint { color: var(--t2); font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+.bar-mid .mid-dot { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--sev); vertical-align: 1px; }
 .bar-mid .mid-alert { color: var(--sev); font-weight: 650; overflow: hidden; text-overflow: ellipsis; }
 .bar-status { font-size: 0.78rem; color: var(--t2); white-space: nowrap; text-align: right; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-shadow: var(--shadow-text); }
 .bar.is-docked .bar-status { display: none; }

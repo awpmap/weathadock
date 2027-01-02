@@ -158,10 +158,11 @@
     /* the docked strip: what the taskbar strip shows on Windows, once the hero has scrolled away */
     var mid = '';
     if (s.current) {
-      var a = (s.alerts || [])[0];
-      var hint = a ? '<span class="mid-alert" style="--sev:var(--sev-' + F.sev(a) + ')">' + esc(F.alertName(a)) + '</span>'
+      /* which message matters most is worked out once, for every system (crates/core/src/bar.rs) */
+      var w = WD.core.call('strip', { state: s, show: { hint: true }, now: Date.parse(nowIso()) }), a = w.alert;
+      var hint = a && !a.badge ? '<span class="mid-alert" style="--sev:var(--sev-' + F.sev(a) + ')">' + esc(a.lead) + '</span>'
+        : w.hint ? '<span class="mid-hint">' + (a ? '<i class="mid-dot" style="--sev:var(--sev-' + F.sev(a) + ')" title="' + esc(a.lead) + '"></i>' : '') + esc(w.hint.text) + '</span>'
         : s.stale ? '<span class="mid-hint">As of ' + esc(F.time(s.updatedAt, tz(s))) + '</span>'
-        : F.rainSoon(s.nextPrecip, tz(s)) ? '<span class="mid-hint">' + esc(F.rainSoon(s.nextPrecip, tz(s))) + '</span>'
         : '<span class="mid-hint">' + esc(s.current.condition || '') + '</span>';
       mid = I.wx(s.current.icon, s.current.isDay) + '<span>' + F.deg(s.current.temp) + '</span>' + hint;
     }
@@ -277,9 +278,9 @@
     else if (np.kind) {
       var parts = [];
       if (!np.isNow && np.startsAt) parts.push('Starts around ' + F.time(np.startsAt, t));
-      if (np.endsAt) parts.push((np.isNow ? 'Expected to end around ' : 'ends around ') + F.time(np.endsAt, t));
+      if (np.endsAt && !np.resumesAt) parts.push((np.isNow ? 'Expected to end around ' : 'ends around ') + F.time(np.endsAt, t));
       sub = parts.join(', ');
-    } else if (known) {
+    } else if (known && !np.isNow) {
       var top = Math.max.apply(null, [0].concat((s.hourly || []).slice(0, 13).map(function (h) { return h.precipProb || 0; })));
       sub = top > 0 ? 'The hourly chance stays at ' + top + '% or less.' : 'No rain or snow expected.';
     }
@@ -355,7 +356,7 @@
 
   /* a day far ahead: the range most runs fall in, where it is known */
   function wide(r) { return r && r[0] !== r[1]; }
-  function spanOf(v, r) { return wide(r) ? r[0] + '–' + F.deg(r[1]) : F.deg(v); }
+  function spanOf(v, r) { return wide(r) ? F.whole(r[0]) + (r[0] < 0 || r[1] < 0 ? ' to ' : '–') + F.deg(r[1]) : F.deg(v); }
   function said(v, r) { return wide(r) ? r[0] + ' to ' + r[1] : F.whole(v); }
   function radarLink(s) { return '<p class="radar"><a href="' + esc(s.radar || 'https://radar.weather.gov/') + '" target="_blank" rel="noopener">' + I.gl('umbrella') + 'Live radar on weather.gov' + I.gl('arrow-out') + '</a></p>'; }
 
@@ -417,8 +418,8 @@
   function footBlock(s, t, now) {
     var src = s.sources || {};
     var parts = [];
-    parts.push((src.nws ? 'National Weather Service' : '') + (src.nws && src.openMeteo ? ' and ' : '') + (src.openMeteo ? 'Open-Meteo' : ''));
-    if (src.nws === false || src.openMeteo === false) parts.push((src.nws ? 'Open-Meteo' : 'The National Weather Service') + ' didn’t answer; showing what is available.');
+    parts.push([src.nws || src.nwsDaily ? 'National Weather Service' : '', src.openMeteo ? 'Open-Meteo' : ''].filter(Boolean).join(' and '));
+    if (src.nws === false || src.openMeteo === false) parts.push(src.nws ? 'Open-Meteo didn’t answer; showing what is available.' : src.nwsDaily ? 'The National Weather Service sent only part of its forecast; showing what is available.' : 'The National Weather Service didn’t answer; showing what is available.');
     parts.push((s.stale ? 'Last updated ' : 'Updated ') + F.when(s.updatedAt, t, now));
     return '<p class="foot">' + parts.filter(Boolean).map(esc).join('<br>') + '</p>';
   }

@@ -3,7 +3,7 @@
    Extras for design work: &stale=1 (mark data stale), &section=hourly (detail.html start section),
    &setup=1 (no locations yet), &places=1 (single location; default is two), &layout=<preset id> (see presets.js), &widget=<url-encoded JSON WidgetConfig, merged over the preset; layout becomes 'custom'>,
    &rotate=1 (the first two places take turns on the taskbar or in the menu bar; the strip shows the first one's name),
-   &update=ready|downloading|unsupported|error|available (available: "Check for updates" finds and downloads one). */
+   &update=available|downloading|unsupported|error|found (found: "Check for updates" finds one). */
 (function () {
   'use strict';
   if (window.sky) return;
@@ -289,7 +289,7 @@
     var measured = params.get('station') !== '0';
     var STATION = { id: 'KSPI', name: params.get('long') === '1' ? 'Springfield, Abraham Lincoln Capital Airport and Air National Guard Base, Sangamon County' : 'Springfield, Abraham Lincoln Capital Airport', miles: 3.6 };
     return {
-      status: 'ok', error: null, stale: false, updatedAt: iso(now - 2 * MIN), sources: { nws: true, openMeteo: true, alerts: true },
+      status: 'ok', error: null, stale: false, updatedAt: iso(now - 2 * MIN), sources: { nws: true, nwsDaily: true, openMeteo: true, alerts: true },
       location: LOC,
       current: Object.assign({ condition: label(sc.cur.icon, day0), isDay: day0, observedAt: measured ? iso(now - 11 * MIN) : null, station: measured ? STATION : null }, sc.cur),
       today: { high: sc.highs[0], low: sc.lows[0], sunrise: daily[0].sunrise, sunset: daily[0].sunset, summary: sc.summary },
@@ -333,7 +333,7 @@
       st.error = 'Couldn\u2019t reach the weather service. Showing the last forecast we have.';
       st.updatedAt = iso(new Date(st.updatedAt).getTime() - 47 * MIN);
       if (st.current && st.current.observedAt) st.current.observedAt = iso(new Date(st.updatedAt).getTime() - 9 * MIN);
-      st.sources = { nws: false, openMeteo: false, alerts: false };
+      st.sources = { nws: false, nwsDaily: false, openMeteo: false, alerts: false };
       st.alertsAt = st.updatedAt;
     }
     return st;
@@ -351,7 +351,7 @@
       }];
     }
     if (params.get('nws') === '0' && st.status === 'ok') {   /* design aid: the weather service does not answer */
-      st.sources = { nws: false, openMeteo: true, alerts: false }; st.alerts = []; st.alertsAt = iso(Date.now() - 70 * MIN);
+      st.sources = { nws: false, nwsDaily: false, openMeteo: true, alerts: false }; st.alerts = []; st.alertsAt = iso(Date.now() - 70 * MIN);
       st.error = 'The National Weather Service did not respond. Showing what is available.';
     }
     if (params.get('long') === '1' && st.location) {   /* design aid: stress truncation */
@@ -415,11 +415,11 @@
   var up = params.get('update');
   var update = {
     version: '1.0.0',
-    status: ['ready', 'downloading', 'unsupported', 'error'].indexOf(up) >= 0 ? up : 'idle',
-    newVersion: up === 'ready' || up === 'downloading' ? '1.1.0' : null,
+    status: ['available', 'downloading', 'unsupported', 'error'].indexOf(up) >= 0 ? up : 'idle',
+    newVersion: up === 'available' || up === 'downloading' ? '1.1.0' : null,
     percent: up === 'downloading' ? 42 : null,
     error: up === 'error' ? 'Couldn\u2019t reach the update server. Check your connection and try again.' : null,
-    checkedAt: up === 'error' || up === 'ready' ? new Date(Date.now() - 5 * 60000).toISOString() : null
+    checkedAt: up === 'error' || up === 'available' ? new Date(Date.now() - 5 * 60000).toISOString() : null
   };
   var updCbs = [];
   function pushUpdate(patch) { Object.assign(update, patch); var u = clone(update); updCbs.forEach(function (cb) { cb(u); }); return u; }
@@ -458,19 +458,11 @@
       pushUpdate({ status: 'checking', error: null });
       return later(null, 900).then(function () {
         var now = new Date().toISOString();
-        if (up !== 'available') return pushUpdate({ status: 'up-to-date', checkedAt: now, newVersion: null, percent: null });
-        pushUpdate({ status: 'downloading', newVersion: '1.1.0', percent: 0, checkedAt: now });
-        return new Promise(function (resolve) {
-          var pct = 0;
-          var t = setInterval(function () {
-            pct += 20;
-            if (pct >= 100) { clearInterval(t); resolve(pushUpdate({ status: 'ready', percent: 100 })); }
-            else pushUpdate({ percent: pct });
-          }, 250);
-        });
+        var found = up === 'found' || up === 'available';
+        return pushUpdate({ status: found ? 'available' : 'up-to-date', checkedAt: now, newVersion: found ? '1.1.0' : null, percent: null });
       });
     },
-    installUpdate: function () { log('installUpdate'); window.__installUpdate = true; },
+    installUpdate: function () { log('installUpdate'); window.__installUpdate = true; pushUpdate({ status: 'downloading', percent: 0 }); },
     getLocations: function () { return later(locs(), 20); },
     onLocations: function (cb) { locCbs.push(cb); },
     addLocation: function (zip) {

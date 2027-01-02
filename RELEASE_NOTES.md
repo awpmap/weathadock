@@ -1,3 +1,19 @@
+## WeathaDock 1.1.38
+
+**You decide when to update.** "Check for updates" now only looks. If there is a newer version, an "Update now" button appears, and nothing is downloaded or installed until you click it. The check in the background works the same way.
+
+**Rain that stops and starts again.** When rain or snow pauses, it says so: "Rain until 4 PM, then again around 6 PM". It also says when it will be light or heavy, and when only a trace is falling.
+
+**Rain is not missed.** When the National Weather Service expects rain hours before the 15-minute model does, the earlier time is shown.
+
+**The warning that matters.** A flood warning that lasts for days gives way to rain that starts within the hour, and keeps its badge. While places take turns, one with an urgent warning stays in view.
+
+**A service that is down.** If one of the two weather services does not answer, its last forecast stays for up to two hours, with the time it is from.
+
+**Alerts by name.** The quick look and the alerts page call an alert by what it is about, such as "Patchy dense fog", and show the amounts it states.
+
+**Smaller fixes.** Tonight's low is right after midnight. Days 8 to 14 use plain words such as "Rain possible". Ranges below zero can be read. On Windows, the taskbar weather could still start too narrow, with its words cut off; the cause is now removed. On a Mac, the menu bar is no longer drawn again when nothing has changed. The iPhone page shows the same message at the top as the taskbar does.
+
 ## WeathaDock 1.1.37
 
 **A quick look.** Click the weather on the taskbar or in the menu bar and a small panel opens beside it, with any alert, rain timing, the next hours and the 7 days. Click anywhere else, or press Escape, and it is gone. Anything in the panel opens the full window, and so does a click on an alert on the taskbar.

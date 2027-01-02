@@ -471,11 +471,63 @@ fn chance_between(hourly: &[Value], from: i64, to: i64) -> Option<f64> {
     hourly.iter().filter(|h| time_of(h, "time").is_some_and(|t| t < to && t + HOUR_MS > from)).filter_map(|h| num(&h["precipProb"])).reduce(f64::max)
 }
 
+/// A pause this short is a break in the rain, not its end.
+const PAUSE_MS: i64 = 90 * 60_000;
+/// When the Weather Service expects rain this much sooner than the 15-minute model, the sooner one
+/// is told: the cost of missing it is getting wet.
+const DISAGREE_MS: i64 = 2 * HOUR_MS;
+/// Rain in 15 minutes, in inches: below the first (a tenth of an inch an hour) it is light, from the
+/// second on (three tenths) heavy.
+const LIGHT: f64 = 0.025;
+const HEAVY: f64 = 0.075;
+
+/// What falls in a wet spell: the gravest kind in it.
+fn kind_of_spell(spell: &[Step]) -> &'static str {
+    let has = |k: &str| spell.iter().any(|s| s.kind == Some(k));
+    if has("storm") {
+        "storm"
+    } else if has("mix") || (has("snow") && has("rain")) {
+        "mix"
+    } else if has("snow") {
+        "snow"
+    } else {
+        "rain"
+    }
+}
+
+/// "light" when a spell of rain stays so to its end, "heavy" when it pours in its first hour.
+fn intensity(spell: &[Step]) -> Option<&'static str> {
+    let most = |steps: &[Step]| steps.iter().map(|s| s.precip).fold(0.0, f64::max);
+    if kind_of_spell(spell) != "rain" {
+        None
+    } else if most(&spell[..spell.len().min(4)]) >= HEAVY {
+        Some("heavy")
+    } else {
+        (most(spell) < LIGHT).then_some("light")
+    }
+}
+
+/// "Rain", "Heavy rain", "Snow": `word` names the kind.
+pub(crate) fn with_intensity(intensity: Option<&str>, word: &str) -> String {
+    match intensity {
+        Some("light") => format!("Light {}", word.to_lowercase()),
+        Some("heavy") => format!("Heavy {}", word.to_lowercase()),
+        _ => word.to_string(),
+    }
+}
+
+/// Whether a picture shows something falling.
+fn wet_icon(icon: &Value) -> bool {
+    matches!(icon.as_str(), Some("rain" | "heavy-rain" | "drizzle" | "snow" | "sleet" | "thunderstorm"))
+}
+
 /// The heads-up about rain or snow. `certainty` tells how far to trust it: "timed" comes from the
 /// 15-minute model, "possible" too but the Weather Service gives it little chance; "likely" (half
-/// or more) and "chance" come from the hourly chance alone, which `chance` then holds.
-fn build_next_precip(steps: &[Step], hourly: &[Value], now: i64, offset: i32) -> Value {
-    let none = json!({ "kind": null, "certainty": null, "isNow": false, "startsAt": null, "endsAt": null, "minutesUntil": null, "chance": null, "headline": "" });
+/// or more) and "chance" come from the hourly chance alone, which `chance` then holds. A spell that
+/// pauses for a short while says when it goes on (`resumesAt`, `resumesKind`). `current` is the
+/// sky as it is shown, which the headline never contradicts.
+fn build_next_precip(steps: &[Step], hourly: &[Value], now: i64, offset: i32, current: &Value) -> Value {
+    let none = json!({ "kind": null, "certainty": null, "intensity": null, "isNow": false, "startsAt": null, "endsAt": null, "resumesAt": null, "resumesKind": null, "minutesUntil": null, "chance": null, "headline": "" });
     let with = |more: Value| {
         let mut out = none.clone();
         for (k, v) in more.as_object().into_iter().flatten() {
@@ -484,28 +536,38 @@ fn build_next_precip(steps: &[Step], hourly: &[Value], now: i64, offset: i32) ->
         out
     };
 
-    if let Some(start) = steps.iter().position(|s| s.kind.is_some()) {
+    let chance = |h: &Value| num(&h["precipProb"]).unwrap_or(0.0);
+    let likely_before = |until: i64| hourly.iter().find(|h| chance(h) >= 50.0 && time_of(h, "time").is_some_and(|t| t + HOUR_MS > now && t.max(now) < until));
+    // The model says when in a likely stretch the rain falls. It is not believed when it misses the
+    // whole stretch.
+    let missed = |start: i64| {
+        let Some(mut end) = likely_before(start - DISAGREE_MS).and_then(|h| time_of(h, "time")) else { return false };
+        while hourly.iter().any(|h| time_of(h, "time") == Some(end) && chance(h) >= 50.0) {
+            end += HOUR_MS;
+        }
+        end <= start
+    };
+    let first_wet = steps.iter().position(|s| s.kind.is_some()).filter(|&i| !missed(steps[i].ms));
+    if let Some(start) = first_wet {
         let end = spell_end(steps, start);
         let spell = &steps[start..end.unwrap_or(steps.len())];
-        let has = |k: &str| spell.iter().any(|s| s.kind == Some(k));
-        let kind = if has("storm") {
-            "storm"
-        } else if has("mix") || (has("snow") && has("rain")) {
-            "mix"
-        } else if has("snow") {
-            "snow"
-        } else {
-            "rain"
-        };
-        let word = kind_word(kind);
+        let kind = kind_of_spell(spell);
         let start_ms = steps[start].ms;
         let end_ms = end.map(|i| steps[i].ms);
         let is_now = start_ms <= now;
         let minutes = if is_now { 0 } else { ((start_ms - now) as f64 / 60_000.0).round().max(1.0) as i64 };
         let from = start_ms.max(now);
+        let again = end.and_then(|e| steps[e..].iter().position(|s| s.kind.is_some()).map(|i| e + i)).filter(|&i| steps[i].ms - steps[end.unwrap()].ms <= PAUSE_MS);
+        let then = again.map(|i| kind_of_spell(&steps[i..spell_end(steps, i).unwrap_or(steps.len())]));
         let doubtful = chance_between(hourly, from, end_ms.unwrap_or(i64::MAX).min(from + 2 * HOUR_MS)).is_some_and(|c| c < DOUBTFUL_CHANCE);
+        let strength = intensity(spell).filter(|_| !doubtful);
+        let word = with_intensity(strength, kind_word(kind));
         let headline = match (is_now, end_ms, doubtful) {
-            (true, Some(e), false) => format!("{word} until {}", clock(e, offset)),
+            (true, Some(e), false) => match again.zip(then) {
+                Some((i, k)) if k == kind => format!("{word} until {}, then again around {}", clock(e, offset), clock(steps[i].ms, offset)),
+                Some((i, k)) => format!("{word} until {}, then {} around {}", clock(e, offset), kind_word(k).to_lowercase(), clock(steps[i].ms, offset)),
+                None => format!("{word} until {}", clock(e, offset)),
+            },
             (true, None, false) => format!("{word} continuing for hours"),
             (true, Some(e), true) => format!("{word} possible until {}", clock(e, offset)),
             (true, None, true) => format!("{word} possible for the next hours"),
@@ -516,20 +578,26 @@ fn build_next_precip(steps: &[Step], hourly: &[Value], now: i64, offset: i32) ->
             },
         };
         return with(json!({
-            "kind": kind, "certainty": if doubtful { "possible" } else { "timed" }, "isNow": is_now, "startsAt": iso(start_ms),
-            "endsAt": end_ms.map(iso), "minutesUntil": minutes, "headline": headline,
+            "kind": kind, "certainty": if doubtful { "possible" } else { "timed" }, "intensity": strength, "isNow": is_now, "startsAt": iso(start_ms),
+            "endsAt": end_ms.map(iso), "resumesAt": again.map(|i| iso(steps[i].ms)), "resumesKind": then, "minutesUntil": minutes, "headline": headline,
         }));
     }
-    // Nothing in the 15-minute data, or no such data: the hourly chance of precipitation speaks,
-    // so the headline never says "dry" beside an hour the forecast calls likely wet.
+    // Nothing in the 15-minute data, or nothing until long after the Weather Service expects it, or
+    // no such data: the hourly chance of precipitation speaks, so the headline never says "dry"
+    // beside an hour the forecast calls likely wet.
     let horizon = steps.last().map(|l| l.ms + STEP_MS);
     let until = horizon.unwrap_or(now + 12 * HOUR_MS);
     let ahead = || hourly.iter().filter(|h| time_of(h, "time").map_or(false, |t| t + HOUR_MS > now && t < until));
-    let chance = |h: &Value| num(&h["precipProb"]).unwrap_or(0.0);
     // The first hour that is likely wet, or else the one with the highest chance worth a word.
-    let likely = ahead().find(|h| chance(h) >= 50.0);
+    let likely = likely_before(until);
     let wettest = || ahead().filter(|h| chance(h) >= SMALL_CHANCE).fold(None, |best: Option<&Value>, h| if best.map_or(true, |b| chance(h) > chance(b)) { Some(h) } else { best });
-    if let Some(h) = likely.or_else(wettest) {
+    let hour = likely.or_else(wettest);
+    // Something falls already, too little for the model to count.
+    let trace = likely.is_none() && wet_icon(&current["icon"]) && hour.and_then(|h| time_of(h, "time")).map_or(true, |t| t <= now);
+    if let (true, Some(words)) = (trace, current["condition"].as_str().filter(|w| !w.is_empty())) {
+        return with(json!({ "isNow": true, "headline": if current["icon"] == "thunderstorm" { format!("{words} now") } else { format!("{words} now, only a trace") } }));
+    }
+    if let Some(h) = hour {
         let kind = match h["icon"].as_str().unwrap_or("") {
             "snow" => "snow",
             "sleet" => "mix",
@@ -735,7 +803,7 @@ fn build_daily(nws: Option<&NwsData>, om: Option<&Value>, now: i64, offset: i32,
                 d["high"] = round(&at(o, "temperature_2m_max", i));
             }
             if d["low"].is_null() {
-                d["low"] = round(&at(o, "temperature_2m_min", i));
+                d["low"] = Some(&d["date"]).and_then(|date| night_low(om, date.as_str()?, om_offset)).unwrap_or_else(|| round(&at(o, "temperature_2m_min", i)));
             }
             if d["precipProb"].is_null() {
                 d["precipProb"] = opt(num(&at(o, "precipitation_probability_max", i)));
@@ -766,6 +834,17 @@ fn build_daily(nws: Option<&NwsData>, om: Option<&Value>, now: i64, offset: i32,
     (days, kept)
 }
 
+/// The lowest temperature of the night that follows `date`, which is what the Weather Service means
+/// by a day's low. Open-Meteo's own figure is the lowest of the calendar day, most often that
+/// morning's. `None` when its hours do not reach through that night.
+fn night_low(om: Option<&Value>, date: &str, offset_ms: i64) -> Option<Value> {
+    let h = om?.get("hourly")?;
+    let evening = parse_ms(&format!("{date}T18:00:00Z"))? - offset_ms;
+    let hours = h["time"].as_array()?.iter().enumerate().filter_map(|(i, t)| Some(((num(t)? as i64).saturating_mul(1000), num(&at(h, "temperature_2m", i))?)));
+    let night: Vec<f64> = hours.filter(|(ms, _)| (evening..evening + 15 * HOUR_MS).contains(ms)).map(|(_, t)| t).collect();
+    (night.len() >= 9).then(|| json!(night.into_iter().fold(f64::MAX, f64::min).round() as i64))
+}
+
 /// The offset Open-Meteo's times of day are in.
 fn om_offset(om: Option<&Value>) -> i32 {
     om.and_then(|o| num(&o["utc_offset_seconds"])).unwrap_or(0.0).clamp(-86_399.0, 86_399.0) as i32
@@ -782,11 +861,26 @@ fn build_outlook(om: Option<&Value>, now: i64, offset: i32) -> Vec<Value> {
         if date < first || date >= end || high.is_null() || low.is_null() {
             return None;
         }
-        let (icon, words) = wmo(code_of(&at(o, "weather_code", i)));
-        Some(json!({ "date": date, "name": weekday(&date), "high": high, "low": low, "icon": icon, "condition": words,
-            "precipProb": opt(num(&at(o, "precipitation_probability_max", i))) }))
+        let chance = num(&at(o, "precipitation_probability_max", i));
+        let (icon, words) = far_sky(code_of(&at(o, "weather_code", i)), chance, num(&low));
+        Some(json!({ "date": date, "name": weekday(&date), "high": high, "low": low, "icon": icon, "condition": words, "precipProb": opt(chance) }))
     };
     o["time"].as_array().into_iter().flatten().enumerate().filter_map(row).collect()
+}
+
+/// The sky more than a week ahead, in words as plain as the forecast is rough. One run of one model
+/// says "Heavy Snow" where all that is known is that snow is possible, and where the chance is
+/// small not even that.
+fn far_sky(code: i64, chance: Option<f64>, low: Option<f64>) -> (&'static str, &'static str) {
+    let cold = low.map_or(true, |l| l <= 36.0);
+    match (precip_kind(code, 0.0, 0.0), code >= 51) {
+        (_, false) => wmo(code),
+        _ if chance.is_some_and(|c| c < DOUBTFUL_CHANCE) => ("cloudy", "Cloudy"),
+        ("storm", _) => ("thunderstorm", "Storms possible"),
+        ("snow", _) if cold => ("snow", "Snow possible"),
+        ("mix", _) if cold => ("sleet", "Wintry mix possible"),
+        _ => ("rain", "Rain possible"),
+    }
 }
 
 /// The spread of the ensemble's runs is worked out a few times a day at the source, and is asked
@@ -827,6 +921,10 @@ pub fn with_spread(state: &Value, spread: &Value, now: i64) -> Value {
         for (key, range) in [("high", "highRange"), ("low", "lowRange")] {
             d[key] = s[key][1].clone();
             d[range] = json!([s[key][0], s[key][2]]);
+        }
+        // The picture comes from another model, which may have had a colder day in mind.
+        if matches!(d["icon"].as_str(), Some("snow" | "sleet")) && num(&d["low"]).is_some_and(|l| l > 36.0) {
+            (d["icon"], d["condition"]) = (json!("rain"), json!("Rain possible"));
         }
     }
     next["spread"] = spread.clone();
@@ -1182,8 +1280,11 @@ fn amounts_in(words: &[&str]) -> Vec<(&'static str, String)> {
             } else if !matches!(words[i], "snowfall" | "rainfall") {
                 continue;
             }
+            if is_rate(&words[j..]) {
+                continue; // how fast it falls, not how much
+            }
             if let Some(a) = quantity(&words[j..]) {
-                out.push((kind, a));
+                out.push((kind, span_across(a, &words[j..])));
             }
             continue;
         }
@@ -1204,6 +1305,29 @@ fn amounts_in(words: &[&str]) -> Vec<(&'static str, String)> {
         }
     }
     out
+}
+
+/// Whether the first figure in `words` is a rate: "1 to 2 inches per hour", "2 inches in an hour".
+fn is_rate(words: &[&str]) -> bool {
+    let Some(i) = words.iter().take(9).position(|w| matches!(*w, "inch" | "inches")) else { return false };
+    matches!(words.get(i + 1..).unwrap_or(&[]), ["per", "hour", ..] | ["an" | "each" | "every", "hour", ..] | ["in" | "within", "an" | "one" | "1", "hour", ..])
+}
+
+/// `amount` widened when the same sentence goes on with another span for higher or other ground:
+/// "1 to 3 inches in the valleys and 8 to 14 inches above 6000 feet" is 1 to 14 inches. What may
+/// fall here and there ("locally up to 12 inches") stays out of it.
+fn span_across(amount: String, words: &[&str]) -> String {
+    let inch = |w: &&str| matches!(*w, "inch" | "inches");
+    let Some(first) = words.iter().position(|w| inch(w)) else { return amount };
+    let rest = &words[first + 1..];
+    let Some(unit) = rest.iter().position(|w| inch(w)).filter(|&i| i >= 3 && rest[i - 2] == "to") else { return amount };
+    let about = &rest[..unit - 3];
+    let other = about.iter().any(|w| matches!(*w, "local" | "locally" | "localized" | "isolated" | "possible" | "up" | "per" | "gusts") || precip_word(&[w], 0).is_some());
+    let more = quantity(&rest[unit - 3..]).filter(|_| !other && !is_rate(&rest[unit - 3..]));
+    match (span_of(&amount), more.as_deref().and_then(span_of)) {
+        (Some((a, b)), Some((c, d))) => format!("{}–{} in", inches(a.min(c)), inches(b.max(d))),
+        _ => amount,
+    }
 }
 
 fn number_word(w: &str) -> Option<f64> {
@@ -1654,6 +1778,7 @@ pub fn build_state(loc: &Value, nws: Option<&NwsData>, om: Option<&Value>, readi
     let time_zone = forecast
         .and_then(|n| n.time_zone.clone())
         .or_else(|| om.and_then(|o| o["timezone"].as_str().map(String::from)))
+        .or_else(|| previous["location"]["timeZone"].as_str().map(String::from))
         .unwrap_or_else(|| "America/Chicago".into());
     let mut hourly = build_hourly(forecast, om, now);
     let (mut daily, nws_high) = build_daily(forecast, om, now, offset, previous);
@@ -1669,7 +1794,7 @@ pub fn build_state(loc: &Value, nws: Option<&NwsData>, om: Option<&Value>, readi
         }
     }
     sync_now_row(&mut hourly, &current, now);
-    let next = build_next_precip(&steps, &hourly, now, offset);
+    let next = build_next_precip(&steps, &hourly, now, offset, &current);
 
     // Today's range always contains the temperature it is right now.
     let today_date = local_date(now, offset);
@@ -1692,6 +1817,14 @@ pub fn build_state(loc: &Value, nws: Option<&NwsData>, om: Option<&Value>, readi
     if om.is_none() {
         missing.push("Open-Meteo");
     }
+    let whole = forecast.is_some_and(|n| !n.daily.is_empty() && !n.hourly.is_empty());
+    let error = if !missing.is_empty() {
+        json!(format!("{} did not respond. Showing what is available.", missing.join(" and ")))
+    } else if !whole {
+        json!("The National Weather Service sent only part of its forecast. Showing what is available.")
+    } else {
+        Value::Null
+    };
     let mut location = loc.clone();
     if let Some(o) = location.as_object_mut() {
         o.insert("timeZone".into(), json!(time_zone));
@@ -1704,11 +1837,11 @@ pub fn build_state(loc: &Value, nws: Option<&NwsData>, om: Option<&Value>, readi
     };
     Some(json!({
         "status": "ok",
-        "error": if missing.is_empty() { Value::Null } else { json!(format!("{} did not respond. Showing what is available.", missing.join(" and "))) },
+        "error": error,
         "stale": false,
         "updatedAt": iso(now),
         "utcOffset": offset,
-        "sources": { "nws": forecast.is_some(), "openMeteo": om.is_some(), "alerts": alerts_checked(&alerts_at, now) },
+        "sources": { "nws": whole, "nwsDaily": forecast.is_some_and(|n| !n.daily.is_empty()), "openMeteo": om.is_some(), "alerts": alerts_checked(&alerts_at, now) },
         "location": location,
         "current": current,
         "today": today,
@@ -1722,6 +1855,53 @@ pub fn build_state(loc: &Value, nws: Option<&NwsData>, om: Option<&Value>, readi
         "radar": nws.and_then(|n| radar_page(n.radar.as_deref()?)).map(Value::from).unwrap_or(previous["radar"].clone()),
         "nwsHigh": nws_high,
     }))
+}
+
+/// How long the last forecast of a service that does not answer stands in for a new one.
+pub const KEEP_MS: i64 = 2 * HOUR_MS;
+/// A report of the conditions older than this says nothing about now.
+const NOW_KEEPS_MS: i64 = 30 * 60_000;
+
+/// When the parts of a forecast were sent that are shown again because their service did not
+/// answer this time.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Kept {
+    pub daily: Option<i64>,
+    pub hourly: Option<i64>,
+    pub open_meteo: Option<i64>,
+}
+
+/// Take out of an Open-Meteo answer of `age` what no longer holds.
+pub fn outdate(om: &mut Value, age: i64) {
+    if let Some(o) = om.as_object_mut().filter(|_| age > NOW_KEEPS_MS) {
+        o.remove("current");
+    }
+}
+
+/// Say of a state which parts of it are from an earlier answer. The service still counts as
+/// missing, so it is soon asked again.
+pub fn with_kept(state: &Value, kept: &Kept) -> Value {
+    let mut out = state.clone();
+    let offset = state["utcOffset"].as_i64().unwrap_or(0) as i32;
+    let mut said = Vec::new();
+    if let Some(at) = kept.daily.or(kept.hourly) {
+        let from = clock(at, offset);
+        out["sources"]["nws"] = json!(false);
+        said.push(if kept.daily.is_some() && kept.hourly.is_some() {
+            format!("The National Weather Service did not respond. Its forecast from {from} is shown.")
+        } else {
+            format!("The National Weather Service sent only part of its forecast. The rest is from {from}.")
+        });
+    }
+    if let Some(at) = kept.open_meteo {
+        out["sources"]["openMeteo"] = json!(false);
+        said.push(format!("Open-Meteo did not respond. Its forecast from {} is shown.", clock(at, offset)));
+    }
+    if !said.is_empty() {
+        said.extend(state["error"].as_str().map(String::from));
+        out["error"] = json!(said.join(" "));
+    }
+    out
 }
 
 /// The same state with the answer of an alerts-only check put in: alerts are asked for more
@@ -1791,7 +1971,7 @@ pub fn advance(state: &Value, now: i64) -> Option<Value> {
         }
     }
 
-    next["nextPrecip"] = build_next_precip(&steps, &hourly, now, offset);
+    next["nextPrecip"] = build_next_precip(&steps, &hourly, now, offset, &current);
     next["minutely"] = steps_json(&steps);
     next["current"] = current;
     next["hourly"] = json!(hourly);
@@ -1907,7 +2087,7 @@ pub fn empty_state(status: &str, error: Option<&str>, loc: Option<&Value>) -> Va
     });
     json!({
         "status": status, "error": error, "stale": false, "updatedAt": null,
-        "sources": { "nws": false, "openMeteo": false, "alerts": false },
+        "sources": { "nws": false, "nwsDaily": false, "openMeteo": false, "alerts": false },
         "location": location, "current": null, "today": null,
         "nextPrecip": { "kind": null, "certainty": null, "isNow": false, "startsAt": null, "endsAt": null, "minutesUntil": null, "chance": null, "headline": "" },
         "minutely": [], "hourly": [], "daily": [], "outlook": [], "alerts": [],

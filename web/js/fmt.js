@@ -64,19 +64,10 @@
     return 'In effect now';
   }
   /* The rain heads-up in a few words, as the taskbar strip says it (`rain` in crates/core/src/bar.rs). */
-  function rainSoon(np, tz) {
-    if (!np || !np.kind) return '';
-    var w = kindWord(np.kind), at = np.startsAt && np.minutesUntil > 0 ? ' ' + clock(np.startsAt, tz) : '';
-    if (np.certainty === 'chance') return np.chance >= 30 ? 'Chance of ' + w.toLowerCase() + at : '';
-    if (np.certainty === 'likely' || np.certainty === 'possible') return w + ' ' + np.certainty + at;
-    if (np.isNow) return np.endsAt ? w + ' until ' + clock(np.endsAt, tz) : w + ' now';
-    if (np.minutesUntil != null && np.minutesUntil <= 90) return w + ' in ' + Math.max(5, Math.round(np.minutesUntil / 5) * 5) + ' min';
-    return np.startsAt ? w + ' at ' + clock(np.startsAt, tz) : w + ' soon';
-  }
   function place(loc) { return loc ? [loc.city, loc.state].filter(Boolean).join(', ') : ''; }
   WD.fmt = {
     time: time, clock: clock, hour: hour, hourNum: hourNum, weekday: weekday, dayKey: dayKey, when: when,
     dateWeekday: dateWeekday, dateLabel: dateLabel, whole: whole, deg: deg, kindWord: kindWord,
-    sev: sev, sevRank: sevRank, alertName: alertName, alertTiming: alertTiming, rainSoon: rainSoon, place: place
+    sev: sev, sevRank: sevRank, alertName: alertName, alertTiming: alertTiming, place: place
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

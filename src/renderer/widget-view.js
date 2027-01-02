@@ -62,6 +62,8 @@
   function locName(s) { return s.location ? esc(s.location.city) + ', ' + esc(s.location.state) : 'WeathaDock'; }
 
   /* ---------- pieces ---------- */
+  /* a vague title ("Special Weather Statement") gives way to what it is about */
+  function alertName(a) { return a.topic || a.event; }
   function alertBanner(s) {
     var a = s.alerts && s.alerts[0];
     if (!a) return '';
@@ -69,17 +71,18 @@
     var tz = tzOf(s), now = U.now(s), at = new Date(now).toISOString(), until = a.ends;
     var sub = until ? 'Until ' + U.when(until, tz, at) : 'In effect now';
     if (a.onset && new Date(a.onset).getTime() > now) sub = 'From ' + U.when(a.onset, tz, at) + (until ? ' to ' + U.when(until, tz, at) : '');
+    if (a.amount) sub = a.amount + ' · ' + sub;
     var more = s.alerts.length > 1 ? '<span class="wv-alert-more" title="' + (s.alerts.length - 1) + ' more">+' + (s.alerts.length - 1) + '</span>' : '';
-    return '<div class="wv-alert sev-' + U.sev(a) + '" data-open="alerts" role="button" aria-label="' + esc(a.event) + ', open alerts">' +
+    return '<div class="wv-alert sev-' + U.sev(a) + '" data-open="alerts" role="button" aria-label="' + esc(alertName(a)) + ', open alerts">' +
       '<span class="wv-alert-ic">' + I.gl('alert') + '</span>' +
-      '<span class="wv-alert-tx"><span class="wv-alert-ev" title="' + esc(a.event) + '">' + esc(a.event) + '</span><span class="wv-alert-sub">' + esc(sub) + '</span></span>' +
+      '<span class="wv-alert-tx"><span class="wv-alert-ev" title="' + esc(alertName(a)) + '">' + esc(alertName(a)) + '</span><span class="wv-alert-sub">' + esc(sub) + '</span></span>' +
       more + '<span class="wv-alert-chev">' + I.gl('chevron-right') + '</span></div>';
   }
   function alertChip(s) {
     var a = s.alerts && s.alerts[0];
     if (!a) return '';
-    return '<span class="wv-chip sev-' + U.sev(a) + '" data-open="alerts" role="button" title="' + esc(a.event) + '" aria-label="' + esc(a.event) + ', open alerts">' +
-      '<i class="wv-chip-ic">' + I.gl('alert') + '</i><span>' + esc(a.event) + '</span>' + (s.alerts.length > 1 ? '<b>+' + (s.alerts.length - 1) + '</b>' : '') + '</span>';
+    return '<span class="wv-chip sev-' + U.sev(a) + '" data-open="alerts" role="button" title="' + esc(alertName(a)) + '" aria-label="' + esc(alertName(a)) + ', open alerts">' +
+      '<i class="wv-chip-ic">' + I.gl('alert') + '</i><span>' + esc(alertName(a)) + '</span>' + (s.alerts.length > 1 ? '<b>+' + (s.alerts.length - 1) + '</b>' : '') + '</span>';
   }
 
   function refreshBtn(s, o) {

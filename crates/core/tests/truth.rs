@@ -210,6 +210,87 @@ fn never_dry_beside_an_hour_the_forecast_calls_likely_wet() {
 }
 
 #[test]
+fn rain_the_model_misses_is_told_from_the_hourly_chance() {
+    let (mut n, mut o) = (nws(NOW), open_meteo(NOW));
+    for i in 2..5 {
+        n.hourly[i]["probabilityOfPrecipitation"]["value"] = json!(85);
+    }
+    for i in 36..40 {
+        o["minutely_15"]["precipitation"][i] = json!(0.05);
+    }
+    let np = state(Some(&n), Some(&o), NOW)["nextPrecip"].clone();
+    assert_eq!((np["certainty"].as_str(), np["chance"].as_i64()), (Some("likely"), Some(85)), "{np}");
+    // Within a likely stretch the model says when.
+    for h in &mut n.hourly {
+        h["probabilityOfPrecipitation"]["value"] = json!(85);
+    }
+    assert_eq!(state(Some(&n), Some(&o), NOW)["nextPrecip"]["certainty"], "timed");
+}
+
+#[test]
+fn a_pause_is_not_the_end_of_the_rain() {
+    let (mut n, mut o) = (nws(NOW), open_meteo(NOW));
+    for h in &mut n.hourly {
+        h["probabilityOfPrecipitation"]["value"] = json!(90);
+    }
+    let start = o["minutely_15"]["time"].as_array().unwrap().iter().position(|t| t.as_i64().unwrap() * 1000 > NOW).unwrap();
+    for i in start..start + 3 {
+        o["minutely_15"]["precipitation"][i] = json!(0.01);
+    }
+    for i in start + 5..start + 9 {
+        o["minutely_15"]["precipitation"][i] = json!(0.2);
+        o["minutely_15"]["weather_code"][i] = json!(95);
+    }
+    let np = state(Some(&n), Some(&o), NOW)["nextPrecip"].clone();
+    assert_eq!((np["intensity"].as_str(), np["resumesKind"].as_str(), np["isNow"].as_bool()), (Some("light"), Some("storm"), Some(true)));
+    let said = np["headline"].as_str().unwrap();
+    assert!(said.starts_with("Light rain until ") && said.contains(", then thunderstorms around "), "{said}");
+}
+
+#[test]
+fn the_headline_does_not_contradict_the_sky() {
+    let (n, mut o) = (nws(NOW), open_meteo(NOW));
+    o["current"]["weather_code"] = json!(71);
+    let s = state(Some(&n), Some(&o), NOW);
+    assert_eq!((s["current"]["condition"].as_str(), s["nextPrecip"]["headline"].as_str()), (Some("Light Snow"), Some("Light Snow now, only a trace")));
+}
+
+#[test]
+fn part_of_a_forecast_is_not_the_whole() {
+    let (mut n, o) = (nws(NOW), open_meteo(NOW));
+    n.daily.clear();
+    let s = state(Some(&n), Some(&o), NOW);
+    assert_eq!((s["sources"]["nws"].as_bool(), s["sources"]["nwsDaily"].as_bool()), (Some(false), Some(false)));
+    assert!(s["error"].as_str().unwrap().contains("only part"));
+    let mut n = nws(NOW);
+    n.hourly.clear();
+    let s = state(Some(&n), Some(&o), NOW);
+    assert_eq!((s["sources"]["nws"].as_bool(), s["sources"]["nwsDaily"].as_bool()), (Some(false), Some(true)));
+}
+
+#[test]
+fn tonights_low_is_the_low_of_the_night_to_come() {
+    let mut o = open_meteo(NOW);
+    let hours = o["hourly"]["time"].as_array().unwrap().len();
+    o["hourly"]["temperature_2m"] = json!(vec![48.0; hours]);
+    o["current"]["temperature_2m"] = json!(50.0);
+    for v in o["daily"]["temperature_2m_min"].as_array_mut().unwrap() {
+        *v = json!(20.0); // this morning's
+    }
+    assert_eq!(state(None, Some(&o), NOW)["daily"][0]["low"], 48);
+}
+
+#[test]
+fn a_rate_is_not_an_amount_and_two_spans_are_one() {
+    let amount = weathadock_core::weather::alert_amount;
+    assert_eq!(amount("Rainfall of 1 to 2 inches per hour."), "");
+    assert_eq!(amount("Rainfall rates of 1 to 2 inches in an hour are possible."), "");
+    assert_eq!(amount("Snow accumulations of 1 to 3 inches in the valleys and 8 to 14 inches above 6000 feet."), "Snow 1–14 in");
+    assert_eq!(amount("Snow accumulations of 4 to 8 inches, with locally up to 12 inches."), "Snow 4–8 in");
+    assert_eq!(amount("Snow accumulations of 4 to 8 inches and ice accumulations of 1 to 2 inches."), "Snow 4–8 in · ice 1–2 in");
+}
+
+#[test]
 fn a_fair_chance_of_rain_is_not_called_dry() {
     let (mut n, o) = (nws(NOW), open_meteo(NOW));
     for (i, chance) in [(2, 20), (3, 45), (4, 45), (5, 30)] {
@@ -238,7 +319,7 @@ fn rain_the_weather_service_does_not_expect_is_only_possible() {
         h["probabilityOfPrecipitation"]["value"] = json!(30);
     }
     let np = says(&n, &o);
-    assert_eq!((np["headline"].as_str(), np["certainty"].as_str()), (Some("Rain around 3:45 PM"), Some("timed")));
+    assert_eq!((np["headline"].as_str(), np["certainty"].as_str()), (Some("Light rain around 3:45 PM"), Some("timed")));
     // Nothing known about the chance is no reason to doubt the model.
     for h in &mut n.hourly {
         h["probabilityOfPrecipitation"]["value"] = Value::Null;
@@ -454,7 +535,7 @@ fn alerts_are_ordered_and_say_when_they_could_not_be_checked() {
     let ids: Vec<&str> = s["alerts"].as_array().unwrap().iter().map(|a| a["id"].as_str().unwrap()).collect();
     assert_eq!(ids, ["u2", "w", "m"], "what asks for action first, ended ones dropped");
     assert_eq!(s["alerts"][0]["replaces"], json!(["u1", "https://api.weather.gov/alerts/u1"]));
-    assert_eq!(s["sources"], json!({ "nws": true, "openMeteo": true, "alerts": true }));
+    assert_eq!(s["sources"], json!({ "nws": true, "nwsDaily": true, "openMeteo": true, "alerts": true }));
 
     // The alerts call failed a few minutes later: what was known still counts as checked.
     let soon = NOW + 5 * 60_000;
@@ -472,7 +553,7 @@ fn alerts_are_ordered_and_say_when_they_could_not_be_checked() {
     // The forecast calls failed but the alerts call worked: alerts still arrive.
     let only_alerts = NwsData { alerts: Some(vec![alert("x", "Wind Advisory", "Minor", NOW + HOUR)]), ..NwsData::default() };
     let s = state(Some(&only_alerts), Some(&o), NOW);
-    assert_eq!(s["sources"], json!({ "nws": false, "openMeteo": true, "alerts": true }));
+    assert_eq!(s["sources"], json!({ "nws": false, "nwsDaily": false, "openMeteo": true, "alerts": true }));
     assert_eq!(s["alerts"][0]["id"], "x");
     assert_eq!(s["error"], "The National Weather Service did not respond. Showing what is available.");
     assert!(build_state(&place(), Some(&only_alerts), None, None, NOW, &Value::Null).is_none(), "alerts alone are not a forecast");
@@ -683,7 +764,7 @@ fn now_is_measured_where_an_official_station_is_near() {
     assert_now_row_matches(&s);
     assert_eq!((s["today"]["high"].as_i64(), s["today"]["low"].as_i64()), (Some(57), Some(36)), "the day's range contains what is measured now");
     assert_eq!(advance(&s, NOW), None);
-    assert_eq!(s["sources"], json!({ "nws": true, "openMeteo": true, "alerts": true }));
+    assert_eq!(s["sources"], json!({ "nws": true, "nwsDaily": true, "openMeteo": true, "alerts": true }));
 }
 
 #[test]
@@ -1024,7 +1105,7 @@ fn the_second_week_is_kept_apart_as_a_rough_guide() {
     let days = |list: &Value| list.as_array().unwrap().iter().map(|d| d["date"].as_str().unwrap().to_string()).collect::<Vec<_>>();
     assert_eq!(days(&s["daily"]), (18..25).map(|d| format!("2026-11-{d}")).collect::<Vec<_>>(), "the week stays the Weather Service's");
     assert_eq!(days(&s["outlook"]), ["2026-11-25", "2026-11-26", "2026-11-27", "2026-11-28", "2026-11-29", "2026-12-01"], "a day without figures is left out");
-    assert_eq!(s["outlook"][0], json!({ "date": "2026-11-25", "name": "Wed", "high": 57, "low": 39, "icon": "rain", "condition": "Light Rain", "precipProb": 35.0 }));
+    assert_eq!(s["outlook"][0], json!({ "date": "2026-11-25", "name": "Wed", "high": 57, "low": 39, "icon": "rain", "condition": "Rain possible", "precipProb": 35.0 }));
     assert_eq!(state(Some(&n), None, NOW)["outlook"], json!([]));
     // Nothing is counted twice and no day is lost when midnight passes without fresh data.
     let later = advance(&s, NOW + 11 * HOUR).unwrap();
@@ -1128,4 +1209,32 @@ fn the_radar_that_covers_the_place() {
     assert_eq!(state(Some(&nws(NOW)), None, NOW)["radar"], "https://radar.weather.gov/station/KLOT/standard");
     let odd = NwsData { radar: Some("../x".into()), ..nws(NOW) };
     assert!(state(Some(&odd), None, NOW)["radar"].is_null());
+}
+
+// ---------------------------------------------------------------- a service that does not answer
+
+#[test]
+fn the_last_forecast_stands_in_for_a_service_that_does_not_answer() {
+    use weathadock_core::weather::{outdate, with_kept, Kept};
+    let (at, later) = (NOW, NOW + HOUR);
+    let (n, mut o) = (nws(at), open_meteo(at));
+    let both = state(Some(&n), Some(&o), at);
+    assert_eq!(with_kept(&both, &Kept::default()), both, "nothing was kept: nothing to say");
+
+    outdate(&mut o, 10 * 60_000);
+    assert!(o["current"].is_object());
+    outdate(&mut o, later - at);
+    assert!(o["current"].is_null(), "conditions of an hour ago are not the present ones");
+
+    let kept = Kept { open_meteo: Some(at), ..Kept::default() };
+    let s = with_kept(&build_state(&place(), Some(&nws(later)), Some(&o), None, later, &both).unwrap(), &kept);
+    assert_eq!((&s["sources"]["nws"], &s["sources"]["openMeteo"]), (&json!(true), &json!(false)), "it is asked again soon");
+    let says = s["error"].as_str().unwrap();
+    assert!(says.starts_with("Open-Meteo did not respond. Its forecast from ") && says.ends_with(" is shown."), "{says}");
+    assert!(!s["minutely"].as_array().unwrap().is_empty(), "the rain timing is still there");
+    assert!(s["current"]["temp"].is_number(), "{}", s["current"]);
+
+    let part = with_kept(&both, &Kept { hourly: Some(at), ..Kept::default() });
+    assert!(part["error"].as_str().unwrap().contains("sent only part of its forecast. The rest is from "));
+    assert_eq!(part["sources"]["nws"], false);
 }

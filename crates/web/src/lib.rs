@@ -4,7 +4,7 @@
 //!   out_ptr() -> ptr        where the reply is; valid until the next call
 use std::cell::RefCell;
 use serde_json::{json, Value};
-use weathadock_core::settings;
+use weathadock_core::{bar, settings};
 use weathadock_core::weather::{self, NwsData, Reading, Station, Wind};
 
 pub const ABI: u32 = 1;
@@ -74,6 +74,7 @@ fn dispatch(r: &Value) -> Result<Value, String> {
         "version" => Ok(json!({ "core": env!("CARGO_PKG_VERSION"), "abi": ABI })),
         "build_state" => f_build_state(r),
         "advance" => f_advance(r),
+        "strip" => f_strip(r),
         "with_alerts" => f_with_alerts(r),
         "empty_state" => f_empty_state(r),
         "ground_elevation" => f_ground_elevation(r),
@@ -98,6 +99,7 @@ fn dispatch(r: &Value) -> Result<Value, String> {
 }
 #[inline(never)] fn f_build_state(r: &Value) -> Result<Value, String> { Ok(json!(weather::build_state(&r["loc"], nws_from(&r["nws"]).as_ref(), opt(&r["om"]), reading_from(&r["reading"])?.as_ref(), ms(&r["now"])?, &r["previous"]))) }
 #[inline(never)] fn f_advance(r: &Value) -> Result<Value, String> { Ok(json!(weather::advance(&r["state"], ms(&r["now"])?))) }
+#[inline(never)] fn f_strip(r: &Value) -> Result<Value, String> { Ok(bar::strip(&r["state"], &r["show"], ms(&r["now"])?).to_json()) }
 #[inline(never)] fn f_with_alerts(r: &Value) -> Result<Value, String> { Ok(weather::with_alerts(&r["state"], arr(&r["features"]), ms(&r["now"])?)) }
 #[inline(never)] fn f_empty_state(r: &Value) -> Result<Value, String> { Ok(weather::empty_state(r["status"].as_str().unwrap_or("loading"), r["error"].as_str(), opt(&r["loc"]))) }
 #[inline(never)] fn f_ground_elevation(r: &Value) -> Result<Value, String> { Ok(json!(weather::ground_elevation(nws_from(&r["nws"]).as_ref(), opt(&r["om"])))) }

@@ -3,7 +3,7 @@
 
 use serde_json::{json, Value};
 
-use crate::weather::{alert_step, clock, local, minutes_shown, offset_at, time_of};
+use crate::weather::{alert_step, clock, local, minutes_shown, offset_at, time_of, with_intensity};
 
 /// How long each place stays before the next one takes its turn.
 pub const TURN_MS: i64 = 10_000;
@@ -22,6 +22,18 @@ pub fn rotation(data: &Value) -> Vec<Value> {
 /// Whose turn it is. It follows from the clock alone, so there is nothing to keep in step.
 pub fn turn(count: usize, now: i64) -> usize {
     if count == 0 { 0 } else { now.div_euclid(TURN_MS).rem_euclid(count as i64) as usize }
+}
+
+/// A warning for something that strikes within minutes and is over within the hour or so.
+fn strikes(alert: &Value) -> bool {
+    let event = alert["event"].as_str().unwrap_or("").to_lowercase();
+    ["tornado", "severe thunderstorm", "flash flood", "extreme wind", "snow squall"].iter().any(|e| event.contains(e))
+}
+
+/// Whether a place has such a warning in effect at `now`. Its turn then does not end: ten seconds in
+/// thirty is not enough for a tornado.
+pub fn urgent(state: &Value, now: i64) -> bool {
+    state["alerts"].as_array().into_iter().flatten().any(|a| strikes(a) && alert_step(a, now) == 0 && time_of(a, "ends").or(time_of(a, "expires")).map_or(true, |end| end > now))
 }
 
 fn text<'a>(v: &'a Value) -> Option<&'a str> {
@@ -147,6 +159,10 @@ fn day_hour(state: &Value, ms: i64, now: i64) -> String {
 const CHANCE_ON_STRIP: f64 = 30.0;
 /// Rain or snow this close (in minutes) comes before a lesser alert.
 const SOON: f64 = 90.0;
+/// Closer than this it is counted down, as the headline does.
+const COUNTED: f64 = 60.0;
+/// A warning with longer than this to run is not what matters in the next hour.
+const LONG_MS: i64 = 12 * 3_600_000;
 /// How far apart the air temperature and what it feels like have to be to mention it.
 const FEELS_FAR: i64 = 10;
 
@@ -154,13 +170,15 @@ const FEELS_FAR: i64 = 10;
 fn rain(state: &Value) -> Option<(String, String, bool)> {
     let next = &state["nextPrecip"];
     let kind = next["kind"].as_str()?;
-    let word = match kind {
-        "rain" => "Rain",
-        "snow" => "Snow",
-        "mix" => "Wintry mix",
-        "storm" => "Storms",
-        _ => return None,
+    let name = |kind: &str| match kind {
+        "rain" => Some("Rain"),
+        "snow" => Some("Snow"),
+        "mix" => Some("Wintry mix"),
+        "storm" => Some("Storms"),
+        _ => None,
     };
+    let word = with_intensity(next["intensity"].as_str(), name(kind)?);
+    let again = time_of(next, "resumesAt").zip(next["resumesKind"].as_str()).filter(|_| next["isNow"] == true);
     let now = next["isNow"] == true;
     let minutes = next["minutesUntil"].as_f64();
     let starts = time_of(next, "startsAt").map(|t| hour_of(state, t));
@@ -173,9 +191,14 @@ fn rain(state: &Value) -> Option<(String, String, bool)> {
         Some("chance") if next["chance"].as_f64().is_some_and(|c| c < CHANCE_ON_STRIP) => return None,
         Some("chance") => at(format!("Chance of {}", word.to_lowercase())),
         Some("likely") => at(format!("{word} likely")),
-        Some("possible") => at(format!("{word} possible")),
+        Some("possible") => at(format!("{} possible", name(kind)?)),
+        // It pauses, and does not end: what comes next is the news, or that there is more to come.
+        _ if again.is_some() => match again {
+            Some((t, k)) if k != kind => format!("{} at {}", name(k)?, hour_of(state, t)),
+            _ => format!("{} on and off", name(kind)?),
+        },
         _ if now => time_of(next, "endsAt").map_or_else(|| format!("{word} now"), |t| format!("{word} until {}", hour_of(state, t))),
-        _ => match minutes.filter(|m| *m <= SOON) {
+        _ => match minutes.filter(|m| minutes_shown(*m) < COUNTED as i64) {
             Some(m) => format!("{word} in {} min", minutes_shown(m)),
             None => starts.as_ref().map_or_else(|| format!("{word} soon"), |t| format!("{word} at {t}")),
         },
@@ -222,7 +245,7 @@ fn alert(state: &Value, a: &Value, more: usize, now: i64) -> Alert {
 /// (`Settings.taskbar`).
 ///
 /// There is room for one message, and it goes to whatever matters most: a warning; rain or snow
-/// about to start, or falling; an advisory in effect; that alerts could not be checked; rain or
+/// about to start, or falling; a warning that is for later or lasts for days; an advisory in effect; that alerts could not be checked; rain or
 /// snow later on; a watch. An alert that gives way keeps its badge.
 pub fn strip(state: &Value, show: &Value, now: i64) -> Strip {
     let current = &state["current"];
@@ -256,8 +279,11 @@ pub fn strip(state: &Value, show: &Value, now: i64) -> Strip {
     // An advisory that says how much is falling tells more than "Snow until 3 AM".
     let told = state["nextPrecip"]["isNow"] == true && alerts.first().is_some_and(|a| text(&a["amount"]).is_some());
     let soon = coming.as_ref().is_some_and(|c| c.2) && !(told && step == Some(3));
+    // A river flood warning can last for days, and a storm warning is out a day ahead. Neither is
+    // news for the next hour; the alert keeps its badge.
+    let waits = alerts.first().is_some_and(|a| !strikes(a) && (step == Some(2) || step == Some(0) && time_of(a, "ends").is_some_and(|t| t - now > LONG_MS)));
     out.hint = match step {
-        Some(0..=2) => None,
+        Some(0..=2) if !(waits && soon) => None,
         _ if soon => coming,
         Some(3) => None,
         _ if fresh && state["status"] == "ok" && state["sources"]["alerts"] == false => Some(("unchecked".into(), "Alerts not checked".into(), false)),
@@ -293,7 +319,8 @@ fn hours(state: &Value, most: usize) -> Vec<Hour> {
 }
 
 /// The menu bar item for a weather state at `now`. `label` names the place while several take
-/// turns; an alert then shows its badge alone, so that the item keeps a steady, modest width.
+/// turns; an alert other than a warning in effect then shows its badge alone, so that the item keeps
+/// a steady, modest width.
 pub fn item(state: &Value, label: Option<&str>, show: &Value, now: i64) -> Item {
     let current = &state["current"];
     let temp = deg(&current["temp"]);
@@ -304,11 +331,17 @@ pub fn item(state: &Value, label: Option<&str>, show: &Value, now: i64) -> Item 
         lines.remove(0); // the place's name takes the room, and the symbol tells the conditions
     }
     let dim = temp.is_none() || state["stale"] == true;
-    let text: Vec<String> = label.map(|l| shorten(l, PLACE_CHARS)).into_iter().chain(temp.or_else(|| label.map(|_| "–".to_string()))).collect();
+    // Old data says how old it is, in the place of the words about it, as on Windows.
+    if let Some(at) = time_of(state, "updatedAt").filter(|_| state["stale"] == true && !lines.is_empty()) {
+        lines = vec![format!("As of {}", day_hour(state, at, now))];
+    }
+    let none = if state["status"] == "error" { Some("Weather unavailable".to_string()) } else { label.map(|_| "–".to_string()) };
+    let text: Vec<String> = label.map(|l| shorten(l, PLACE_CHARS)).into_iter().chain(temp.or(none)).collect();
+    let act = state["alerts"][0].is_object() && alert_step(&state["alerts"][0], now) == 0;
     Item {
         symbol: symbol(current["icon"].as_str().unwrap_or(""), current["isDay"] != false),
         text: text.join(" "),
-        alert: said.alert.map(|a| Alert { lead: shorten(&a.lead, ALERT_CHARS), badge: a.badge || label.is_some(), ..a }),
+        alert: said.alert.map(|a| Alert { lead: shorten(&a.lead, ALERT_CHARS), badge: a.badge || label.is_some() && !act, ..a }),
         dim,
         lines,
         hint: said.hint.map(|(kind, words)| (hint_symbol(&kind), words)),
@@ -425,10 +458,45 @@ mod tests {
         assert_eq!((got.symbol, got.text.as_str()), ("cloud.moon.fill", "72°"), "the sky stays in view beside an alert");
         let a = got.alert.unwrap();
         assert_eq!((a.lead.as_str(), a.sub.as_str(), a.more, a.severe(), a.badge), ("Severe T-Storm Warning", "Until 9:45 PM", 1, true, false));
+        // Beside a place's name a warning in effect keeps its words, and anything less its badge.
+        assert!(!item(&s, Some("Chicago"), &bare, NOW).alert.unwrap().badge);
+        s["alerts"] = json!([{ "event": "Flood Watch" }]);
         assert!(item(&s, Some("Chicago"), &bare, NOW).alert.unwrap().badge);
+        // Old data is dated, and no data says so.
+        s = state();
+        (s["stale"], s["updatedAt"]) = (json!(true), json!(iso(NOW - 2 * HOUR)));
+        assert_eq!(item(&s, None, &all(), NOW).lines, ["As of 2 PM"]);
+        assert!(item(&s, None, &bare, NOW).lines.is_empty());
+        assert_eq!(item(&json!({ "status": "error", "current": null }), None, &bare, NOW).text, "Weather unavailable");
         let none = item(&json!({ "status": "loading", "current": null }), None, &bare, NOW);
         assert_eq!((none.text.as_str(), none.symbol, none.dim), ("", "cloud.fill", true));
         assert_eq!(item(&Value::Null, Some("Chicago"), &bare, NOW).text, "Chicago –");
+    }
+
+    #[test]
+    fn rain_says_how_hard_and_whether_it_comes_back() {
+        let say = |next: Value| {
+            let mut s = state();
+            s["nextPrecip"] = rain_in(-5);
+            for (k, v) in next.as_object().unwrap() {
+                s["nextPrecip"][k.as_str()] = v.clone();
+            }
+            message(&s, &all())
+        };
+        assert_eq!(say(json!({ "intensity": "heavy" })), "Heavy rain until 6:45 PM");
+        assert_eq!(say(json!({ "isNow": false, "minutesUntil": 25, "intensity": "light" })), "Light rain in 25 min");
+        assert_eq!(say(json!({ "isNow": false, "minutesUntil": 75, "startsAt": iso(NOW + 75 * 60_000) })), "Rain at 5:15 PM", "counted down in the last hour only, as in the headline");
+        assert_eq!(say(json!({ "resumesAt": iso(NOW + 3 * HOUR), "resumesKind": "rain" })), "Rain on and off");
+        assert_eq!(say(json!({ "resumesAt": iso(NOW + 3 * HOUR), "resumesKind": "storm" })), "Storms at 7 PM");
+    }
+
+    #[test]
+    fn a_warning_that_strikes_within_minutes_holds_the_turn() {
+        let with = |event: &str, ends: i64| json!({ "alerts": [{ "event": "Flood Watch" }, { "event": event, "severity": "Severe", "ends": iso(ends) }] });
+        assert!(urgent(&with("Tornado Warning", NOW + HOUR), NOW));
+        assert!(!urgent(&with("Tornado Warning", NOW - 1), NOW), "it is over");
+        assert!(!urgent(&with("Tornado Watch", NOW + HOUR), NOW));
+        assert!(!urgent(&with("Flood Warning", NOW + HOUR), NOW));
     }
 
     #[test]
@@ -474,8 +542,15 @@ mod tests {
             s["sources"]["alerts"] = json!(checked);
             message(&s, &all())
         };
-        for alert in [&warning, &later] {
+        let storm = json!({ "event": "Winter Storm Warning", "severity": "Severe", "ends": iso(NOW + 6 * HOUR) });
+        let river = json!({ "event": "Flood Warning", "severity": "Severe", "ends": iso(NOW + 100 * HOUR) });
+        for alert in [&warning, &storm] {
             assert_eq!(say(Some(alert), &rain_in(25), true), alert["event"].as_str().unwrap());
+        }
+        // One for later, or for days on end, lets the next hour speak.
+        for alert in [&later, &river] {
+            assert_eq!(say(Some(alert), &rain_in(25), true), "! Rain in 25 min");
+            assert_eq!(say(Some(alert), &likely, true), alert["event"].as_str().unwrap());
         }
         assert_eq!(say(Some(&advisory), &rain_in(25), true), "! Rain in 25 min");
         assert_eq!(say(Some(&advisory), &rain_in(-5), true), "! Rain until 6:45 PM");

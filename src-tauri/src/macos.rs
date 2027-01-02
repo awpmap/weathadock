@@ -454,16 +454,25 @@ static TOOLTIP: Mutex<String> = Mutex::new(String::new());
 /// keeps the width of the widest, so its neighbors stay where they are at every change.
 pub fn show_item(tray: &TrayIcon, number: u64, item: Item, turns: Vec<Item>, tooltip: String) {
     static DRAWN: AtomicU64 = AtomicU64::new(0);
-    let _ = tray.with_inner_tray_icon(move |tray| {
+    let drawn = tray.with_inner_tray_icon(move |tray| {
         // Readings are worked out on several threads: an older one that arrives late is dropped.
         if DRAWN.fetch_max(number, Ordering::Relaxed) > number {
-            return;
+            return false;
         }
-        let (Some(status), Some(mtm)) = (tray.ns_status_item(), MainThreadMarker::new()) else { return };
-        READING.set(Some((item, turns)));
+        let (Some(status), Some(mtm)) = (tray.ns_status_item(), MainThreadMarker::new()) else { return false };
+        // What is there already is not drawn again.
+        let reading = Some((item, turns));
+        if READING.with_borrow(|shown| *shown == reading) {
+            return false;
+        }
+        READING.set(reading);
         render(&status, mtm);
+        true
     });
-    *TOOLTIP.lock().unwrap() = tooltip;
+    let told = std::mem::replace(&mut *TOOLTIP.lock().unwrap(), tooltip.clone()) == tooltip;
+    if !drawn.unwrap_or(false) && told {
+        return;
+    }
     refit(tray);
     // An item that never had room, such as at the start, does not report any change.
     check_room(tray.app_handle());

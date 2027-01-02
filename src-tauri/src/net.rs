@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 use tokio::time::{timeout_at, Instant};
-use weathadock_core::weather::{self, NwsData, Reading, Station};
+use weathadock_core::weather::{self, Kept, NwsData, Reading, Station};
 
 const GEO: &str = "application/geo+json";
 
@@ -29,6 +29,16 @@ pub struct Net {
     points: Mutex<HashMap<String, Point>>,
     /// zip -> the official stations within reach of the place, nearest first. Asked for once.
     stations: Mutex<HashMap<String, Vec<Station>>>,
+    /// zip -> the last forecast each service sent, as text: a tenth of the size it has once read.
+    answers: Mutex<HashMap<String, Answers>>,
+}
+
+/// What a service sent and when. It fills in when that service does not answer the next time.
+#[derive(Default)]
+struct Answers {
+    daily: Option<(i64, Vec<u8>)>,
+    hourly: Option<(i64, Vec<u8>)>,
+    open_meteo: Option<(i64, Vec<u8>)>,
 }
 
 pub enum Failure {
@@ -44,7 +54,7 @@ impl Net {
             .timeout(Duration::from_secs(12))
             .build()
             .unwrap_or_default();
-        Net { client, points: Mutex::new(HashMap::new()), stations: Mutex::new(HashMap::new()) }
+        Net { client, points: Mutex::new(HashMap::new()), stations: Mutex::new(HashMap::new()), answers: Mutex::new(HashMap::new()) }
     }
 
     pub fn client(&self) -> &reqwest::Client {
@@ -192,13 +202,51 @@ impl Net {
         weather::read_spread(&answer.ok()?.ok()?, now)
     }
 
+    /// Remember what each service sent just now, and take its last forecast where it sent none.
+    fn fill_in(&self, loc: &Value, nws: &mut Option<NwsData>, om: &mut Option<Value>) -> Kept {
+        let (now, mut kept) = (chrono_now_ms(), Kept::default());
+        // With nothing new at all, what is on the screen stays and is marked as old.
+        if om.is_none() && nws.as_ref().is_none_or(|n| n.daily.is_empty() && n.hourly.is_empty()) {
+            return kept;
+        }
+        let (Some(zip), Ok(mut all)) = (loc["zip"].as_str(), self.answers.lock()) else { return kept };
+        let last = all.entry(zip.to_string()).or_default();
+        let part = |held: &mut Option<(i64, Vec<u8>)>, sent: Option<Vec<u8>>| -> Option<(i64, Value)> {
+            if let Some(text) = sent {
+                *held = Some((now, text));
+                return None;
+            }
+            held.take_if(|(at, _)| !(0..=weather::KEEP_MS).contains(&(now - *at)));
+            let (at, text) = held.as_ref()?;
+            Some((*at, serde_json::from_slice(text).ok()?))
+        };
+        let list = |list: &Vec<Value>| (!list.is_empty()).then(|| serde_json::to_vec(list).ok()).flatten();
+        let daily = part(&mut last.daily, nws.as_ref().and_then(|n| list(&n.daily)));
+        let hourly = part(&mut last.hourly, nws.as_ref().and_then(|n| list(&n.hourly)));
+        if let Some((at, Value::Array(days))) = daily {
+            nws.get_or_insert_default().daily = days;
+            kept.daily = Some(at);
+        }
+        if let Some((at, Value::Array(hours))) = hourly {
+            nws.get_or_insert_default().hourly = hours;
+            kept.hourly = Some(at);
+        }
+        if let Some((at, mut answer)) = part(&mut last.open_meteo, om.as_ref().and_then(|o| serde_json::to_vec(o).ok())) {
+            weather::outdate(&mut answer, now - at);
+            *om = Some(answer);
+            kept.open_meteo = Some(at);
+        }
+        kept
+    }
+
     /// Fetch everything for a place. `Err` only when neither forecast source answered.
     /// `previous` is the state built last time for this place (see `weather::build_state`).
     pub async fn fetch_weather(&self, loc: &Value, previous: &Value) -> Result<Value, String> {
         let (lat, lon) = (loc["lat"].as_f64().unwrap_or(0.0), loc["lon"].as_f64().unwrap_or(0.0));
         let om_url = weather::open_meteo_url(lat, lon);
         let (nws, om, spread) = tokio::join!(self.fetch_nws(loc), self.get_json(&om_url, "application/json", 1), self.fetch_spread(lat, lon, previous));
-        let om = om.ok();
+        let (mut nws, mut om) = (nws, om.ok());
+        let kept = self.fill_in(loc, &mut nws, &mut om);
         // The station is asked last: which one may speak for the place depends on how high the
         // place lies, and the forecasts say that. It is a small request or two, and they get a few
         // seconds at most, so a silent station never holds the forecast back.
@@ -209,6 +257,7 @@ impl Net {
         }
         let now = chrono_now_ms();
         weather::build_state(loc, nws.as_ref(), om.as_ref(), reading.as_ref(), now, previous)
+            .map(|state| weather::with_kept(&state, &kept))
             .map(|state| weather::with_spread(&state, spread.as_ref().unwrap_or(&previous["spread"]), now))
             .ok_or_else(|| "Couldn’t reach the National Weather Service or Open-Meteo. Check your internet connection.".to_string())
     }

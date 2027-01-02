@@ -252,13 +252,13 @@
     else if (np.kind) {
       var parts = [];
       if (!np.isNow && np.startsAt) parts.push('Starts around ' + U.time(np.startsAt, t));
-      if (np.endsAt) parts.push((np.isNow ? 'Expected to end around ' : 'ends around ') + U.time(np.endsAt, t));
+      if (np.endsAt && !np.resumesAt) parts.push((np.isNow ? 'Expected to end around ' : 'ends around ') + U.time(np.endsAt, t));
       sub = parts.join(', ');
       var sum = function (list, key) { return list.reduce(function (a, x) { return a + (x[key] || 0); }, 0); };
       var total = sum(steps, 'precip'), depth = sum((s.hourly || []).slice(0, 6), 'snowAmount');
       var much = np.kind !== 'rain' && np.kind !== 'storm' ? (depth >= 0.1 ? depth.toFixed(1) + '″ of snow' : '') : total > 0.005 ? total.toFixed(2) + '″' : '';
       if (much) sub += (sub ? ' · ' : '') + '≈ ' + much + ' in the next 6 h';
-    } else if (known) {
+    } else if (known && !np.isNow) {
       /* the bar spans exactly the hours the headline speaks for */
       var end = all.length ? new Date(all[all.length - 1].time).getTime() + 900000 : nowMs() + 12 * 3600000;
       var hrs = Math.max(1, Math.round((end - nowMs()) / 3600000));
@@ -307,7 +307,7 @@
     var html = '';
     if (s.alerts && s.alerts.length) {
       html += '<div class="ov-alerts">' + s.alerts.map(function (a) {
-        return '<button class="ov-alert sev-' + U.sev(a) + '" data-go="alerts"><span class="ov-alert-ic">' + I.gl('alert') + '</span><span class="ov-alert-tx"><div class="ov-alert-ev">' + esc(a.event) + '</div><div class="ov-alert-sub">' + (a.amount ? esc(a.amount) + ' · ' : '') + alertWhen(a).replace(/<\/?b>/g, '') + ' · ' + esc(a.areaDesc || a.sender || '') + '</div></span>' + I.gl('chevron-right') + '</button>';
+        return '<button class="ov-alert sev-' + U.sev(a) + '" data-go="alerts"><span class="ov-alert-ic">' + I.gl('alert') + '</span><span class="ov-alert-tx"><div class="ov-alert-ev">' + esc(a.topic || a.event) + '</div><div class="ov-alert-sub">' + (a.topic ? esc(a.event) + ' · ' : '') + (a.amount ? esc(a.amount) + ' · ' : '') + alertWhen(a).replace(/<\/?b>/g, '') + ' · ' + esc(a.areaDesc || a.sender || '') + '</div></span>' + I.gl('chevron-right') + '</button>';
       }).join('') + '</div>';
     }
     html += '<div class="ov-hero"><div><div class="ov-temp">' + (c.temp == null ? '–' : U.whole(c.temp) + '<sup>°</sup>') + '</div>' +
@@ -546,7 +546,7 @@
     if (!ds.length) { put($('sec-daily'), '<div class="empty"><span class="empty-ic is-muted">' + I.gl('calendar') + '</span><h2>No daily forecast</h2><p>The daily forecast isn’t available right now.</p></div>'); return; }
     if (!openDays) openDays = new Set([ds[0].date]);
     var rg = weekRange(ds.concat(out), s.current && s.current.temp);
-    var html = '<h1 class="page-title">' + (out.length ? '14-day' : '7-day') + ' forecast</h1><p class="page-sub">' + (s.sources && s.sources.nws === false ? 'Open-Meteo' : 'National Weather Service') + ' forecast for the next 7 days in ' + esc(s.location ? s.location.city + ', ' + s.location.state : 'your area') + '. Select a day for the full text.</p><div class="card dy">';
+    var html = '<h1 class="page-title">' + (out.length ? '14-day' : '7-day') + ' forecast</h1><p class="page-sub">' + (s.sources && s.sources.nwsDaily === false ? 'Open-Meteo' : 'National Weather Service') + ' forecast for the next 7 days in ' + esc(s.location ? s.location.city + ', ' + s.location.state : 'your area') + '. Select a day for the full text.</p><div class="card dy">';
     ds.forEach(function (d, i) {
       var open = openDays.has(d.date);
       var both = d.dayText && d.nightText;
@@ -604,7 +604,7 @@
       (unchecked ? (s.alertsAt ? ' Last checked ' + esc(U.when(s.alertsAt, zone, now)) + ', so newer alerts may be missing.' : ' The list couldn’t be checked again, so newer alerts may be missing.') : '') + '</p>';
     al.forEach(function (a) {
       var sv = U.sev(a);
-      html += '<article class="card al sev-' + sv + '"><div class="al-top"><span class="al-ic">' + I.gl('alert') + '</span><div><h2 class="al-ev">' + esc(a.event) + '</h2><div class="al-when">' + alertWhen(a) + '</div></div></div>' +
+      html += '<article class="card al sev-' + sv + '"><div class="al-top"><span class="al-ic">' + I.gl('alert') + '</span><div><h2 class="al-ev">' + esc(a.topic || a.event) + '</h2><div class="al-when">' + (a.topic ? esc(a.event) + ' · ' : '') + alertWhen(a) + '</div></div></div>' +
         '<div class="chips"><span class="chip is-sev">' + esc(sv === 'Unknown' ? 'Severity unknown' : sv) + '</span>' +
         (a.amount ? '<span class="chip">Expected <b>' + esc(a.amount) + '</b></span>' : '') +
         (a.urgency ? '<span class="chip">Urgency <b>' + esc(a.urgency) + '</b></span>' : '') +
@@ -775,18 +775,18 @@
     if (u.status === 'unsupported') text = 'Updates are available in the installed version.';
     else if (u.status === 'checking') text = 'Checking for updates…';
     else if (u.status === 'downloading') text = 'Downloading version ' + (u.newVersion || '') + (u.percent != null ? ' · ' + Math.round(u.percent) + '%' : '…');
-    else if (u.status === 'ready') { text = 'Version ' + (u.newVersion || '') + ' is ready. Restart WeathaDock to finish updating.'; cls = 'is-good'; }
+    else if (u.status === 'available') { text = 'Version ' + (u.newVersion || '') + ' is available. Updating takes a moment and restarts WeathaDock.'; cls = 'is-good'; }
     else if (u.status === 'up-to-date') text = 'You\u2019re up to date' + (checked ? ' · checked ' + checked : '') + '.';
     else if (u.status === 'error') { text = u.error || 'Couldn\u2019t check for updates.'; cls = 'is-bad'; }
-    else text = checked ? 'Last checked ' + checked + '.' : 'WeathaDock checks for updates automatically.';
+    else text = checked ? 'Last checked ' + checked + '.' : 'WeathaDock looks for updates by itself, and installs one only when you say so.';
     sub.textContent = text; sub.className = 'set-sub ' + cls;
     bar.hidden = u.status !== 'downloading';
     $('upd-fill').style.width = Math.max(2, Math.min(100, u.percent || 0)) + '%';
-    check.hidden = u.status === 'unsupported' || u.status === 'ready';
+    check.hidden = u.status === 'unsupported' || u.status === 'available';
     check.disabled = busy; check.classList.toggle('is-busy', busy);
     $('upd-check-tx').textContent = u.status === 'checking' ? 'Checking…' : u.status === 'downloading' ? 'Downloading…' : u.status === 'error' ? 'Try again' : 'Check for updates';
-    inst.hidden = u.status !== 'ready';
-    $('tb-update').hidden = u.status !== 'ready';
+    inst.hidden = u.status !== 'available';
+    $('tb-update').hidden = u.status !== 'available';
   }
   $('upd-check').addEventListener('click', function () {
     Promise.resolve(window.sky.checkForUpdates()).then(function (u) { if (u) { update = u; renderUpdate(); } }).catch(function () {});

@@ -183,3 +183,34 @@ test("the notification choices", async () => {
   assert.ok(await page.locator("#quiet-row").isHidden());
   await done(page);
 });
+
+test("looking for an update downloads nothing until Update now is clicked", async () => {
+  const page = await open("detail.html?scenario=clear-day&section=settings&update=found");
+  const state = () => page.evaluate(() => window.__installUpdate === true);
+  assert.ok(await page.locator("#upd-install").isHidden());
+  await page.locator("#upd-check").click();
+  await page.locator("#upd-install:not([hidden])").waitFor();
+  assert.match(await text(page, "#upd-install"), /Update now/);
+  assert.ok(await page.locator("#upd-check").isHidden() && await page.locator("#tb-update").isVisible());
+  assert.equal(await state(), false, "finding one does not install it");
+  await page.locator("#upd-install").click();
+  assert.equal(await state(), true);
+  await done(page);
+});
+
+test("a vague alert is called by what it is about", async () => {
+  const page = await open("quick.html?scenario=clear-day&statement=1", { width: 360, height: 700 });
+  await page.locator(".wv-alert-ev").waitFor();
+  assert.equal(await text(page, ".wv-alert-ev"), "Patchy dense fog");
+  await page.goto("http://app.test/detail.html?scenario=clear-day&statement=1&section=alerts");
+  await page.locator(".al-ev").first().waitFor();
+  assert.equal(await text(page, ".al-ev"), "Patchy dense fog");
+  assert.match(await text(page, ".al-when"), /^Special Weather Statement · /);
+  await done(page);
+});
+
+test("a range below zero can be read", async () => {
+  const page = await open("detail.html?scenario=clear-day");
+  assert.deepEqual(await page.evaluate(() => [[-22, -9], [-3, 4], [5, 12], [7, 7]].map((r) => window.SkyUI.span(r[0], r))), ["\u221222 to \u22129°", "\u22123 to 4°", "5–12°", "7°"]);
+  await done(page);
+});

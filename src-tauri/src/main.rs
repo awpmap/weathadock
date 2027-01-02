@@ -73,6 +73,8 @@ struct Shared {
     rain_told: Mutex<HashMap<String, i64>>,
     /// Room for the docked taskbar strip in logical px (0 when it cannot dock), and whether the taskbar is light.
     dock: Mutex<(u32, bool)>,
+    /// Where the pill goes, and the number of the look that found it.
+    spot: Mutex<Option<(u64, Spot)>>,
     pending_section: Mutex<Option<String>>,
     quick: Mutex<Quick>,
     #[cfg_attr(target_os = "macos", allow(dead_code))]
@@ -305,7 +307,14 @@ fn compose_turn(app: &AppHandle, loc: &Value) -> Value {
 /// it on when it differs from what is there.
 fn present_bar(app: &AppHandle) {
     let places = rotating(app);
-    let (loc, label) = match places.get(bar::turn(places.len(), now_ms())) {
+    // While a warning that strikes within minutes is in effect somewhere, only that place has a turn.
+    let urgent: Vec<Value> = {
+        let st = shared(app);
+        let cache = st.cache.lock().unwrap();
+        places.iter().filter(|l| l["zip"].as_str().and_then(|zip| cache.get(zip)).is_some_and(|s| bar::urgent(s, now_ms()))).cloned().collect()
+    };
+    let turns = if urgent.is_empty() { &places } else { &urgent };
+    let (loc, label) = match turns.get(bar::turn(turns.len(), now_ms())) {
         Some(loc) => (Some(loc.clone()), Some(bar::label(loc, &places))),
         None => (active_location(app), None),
     };
@@ -764,11 +773,11 @@ fn build_menu(app: &AppHandle, kind: MenuFor) -> tauri::Result<Menu<Wry>> {
     menu.separator().item(&MenuItemBuilder::with_id("quit", "Quit WeathaDock").build(app)?).build()
 }
 
-/// Settings, and the update when one is ready.
+/// Settings, and the update when there is one.
 fn with_app_items<'a>(app: &AppHandle, menu: MenuBuilder<'a, Wry, AppHandle>) -> tauri::Result<MenuBuilder<'a, Wry, AppHandle>> {
     let menu = menu.item(&MenuItemBuilder::with_id("settings", if MAC { "Settings…" } else { "Settings" }).build(app)?);
-    Ok(match app.state::<Updater>().is_ready() {
-        Some(version) => menu.item(&MenuItemBuilder::with_id("update", format!("Restart to update to {version}")).build(app)?),
+    Ok(match app.state::<Updater>().available() {
+        Some(version) => menu.item(&MenuItemBuilder::with_id("update", format!("Update to {version} now")).build(app)?),
         None => menu,
     })
 }
@@ -796,7 +805,11 @@ fn on_menu(app: &AppHandle, id: &str) {
             rebuild_widget(app);
             place_pill(app);
         }
-        "update" => app.state::<Updater>().install(app),
+        "update" => {
+            // The window shows how far the download is, and why if it fails.
+            open_detail(app, "settings");
+            start_update(app);
+        }
         "quit" => quit(app),
         "close" | "close-q" => {
             if let Some(w) = app.webview_windows().values().find(|w| w.is_focused().unwrap_or(false)) {
@@ -996,8 +1009,24 @@ fn rebuild_widget(app: &AppHandle) {
     });
 }
 
-/// Where the pill belongs: over the taskbar, just left of the tray icons (physical px).
-fn pill_geometry(app: &AppHandle, width: i32) -> (i32, i32, i32) {
+/// Where the pill goes, in physical px: the edge that stays put when its width changes, its top and
+/// its height.
+#[derive(Clone, Copy)]
+struct Spot {
+    edge: Edge,
+    y: i32,
+    height: i32,
+}
+#[derive(Clone, Copy)]
+#[cfg_attr(not(windows), allow(dead_code))]
+enum Edge {
+    Left(i32),
+    Right(i32),
+}
+
+/// Where the pill belongs: docked left of the Start button, or over the taskbar just left of the
+/// tray icons. With it, the room there is when docked, and whether the taskbar is light.
+fn pill_spot(app: &AppHandle) -> (Option<(u32, bool)>, Spot) {
     #[cfg(windows)]
     if let Some((bar, tray)) = win32::taskbar_rects() {
         let height = bar.bottom - bar.top;
@@ -1005,7 +1034,7 @@ fn pill_geometry(app: &AppHandle, width: i32) -> (i32, i32, i32) {
         if horizontal && height >= 30 {
             let scale = window(app, "pill").and_then(|w| w.scale_factor().ok()).unwrap_or(1.0);
             let mut dock = (0u32, win32::taskbar_is_light());
-            let mut spot = None;
+            let mut edge = None;
             if docked(app) {
                 // Docked: the empty stretch left of the Start button on a centered taskbar.
                 let margin = (height as f64 * 0.25) as i32;
@@ -1013,47 +1042,73 @@ fn pill_geometry(app: &AppHandle, width: i32) -> (i32, i32, i32) {
                     let room = ((right - left - 2 * margin) as f64 / scale) as i32;
                     if room >= 150 {
                         dock.0 = room.min(1060) as u32;
-                        spot = Some((left + margin, bar.top, height));
+                        edge = Some(Edge::Left(left + margin));
                     }
                 }
             }
-            trace(format!("pill_geometry docked={} dock={dock:?} spot={spot:?} scale={scale}", docked(app)));
-            let changed = std::mem::replace(&mut *shared(app).dock.lock().unwrap(), dock) != dock;
-            if changed {
-                let _ = app.emit("sky:dock", dock_info(app));
-            }
-            if let Some(spot) = spot {
-                return spot;
-            }
             // Otherwise (no free stretch, for example left-aligned icons) it sits by the tray.
-            let right = tray.map(|t| t.left).filter(|&l| l > (bar.left + bar.right) / 2).unwrap_or(bar.right - 340) - 8;
-            return (right - width, bar.top, height);
+            let edge = edge.unwrap_or_else(|| Edge::Right(tray.map(|t| t.left).filter(|&l| l > (bar.left + bar.right) / 2).unwrap_or(bar.right - 340) - 8));
+            return (Some(dock), Spot { edge, y: bar.top, height });
         }
     }
     // No usable taskbar: float in the bottom-right corner of the work area instead.
     let (ax, ay, aw, ah, scale) = work_area(app, None);
     let height = (44.0 * scale) as i32;
-    (ax + aw - width - (16.0 * scale) as i32, ay + ah - height - (12.0 * scale) as i32, height)
+    (None, Spot { edge: Edge::Right(ax + aw - (16.0 * scale) as i32), y: ay + ah - height - (12.0 * scale) as i32, height })
 }
 
-fn place_pill(app: &AppHandle) {
-    let Some(w) = window(app, "pill") else { return };
+/// Look where the pill belongs now and keep the answer. The taskbar can take a while to answer and
+/// several threads ask: the look that began last counts, not the one that ended last.
+fn look_for_pill(app: &AppHandle) {
+    static LOOKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let number = LOOKS.fetch_add(1, Ordering::Relaxed);
+    let (dock, spot) = pill_spot(app);
     let st = shared(app);
-    let width_asked = || st.sizes.lock().unwrap().get("pill").map_or(180, |s| s.0);
-    loop {
-        let width = width_asked();
-        let (x, y, height) = pill_geometry(app, width as i32);
-        // The page may have asked for another width while the taskbar was measured: that one is
-        // kept, and the strip is placed again for it. Otherwise it would stay cut off.
-        st.sizes.lock().unwrap().entry("pill".into()).or_insert((width, 0)).1 = height as u32;
-        // The dock has one fixed home; only the floating pill remembers where it was dragged.
-        let (x, y) = if st.dock.lock().unwrap().0 > 0 { (x, y) } else { saved_point(&setting(app, "pillPos")).unwrap_or((x, y)) };
-        let _ = w.set_size(PhysicalSize::new(width, height as u32));
-        let _ = w.set_position(PhysicalPosition::new(x, y));
-        if width_asked() == width {
-            return;
-        }
+    let mut last = st.spot.lock().unwrap();
+    if last.as_ref().is_some_and(|l| l.0 > number) {
+        return;
     }
+    *last = Some((number, spot));
+    let Some(dock) = dock else { return };
+    let changed = std::mem::replace(&mut *st.dock.lock().unwrap(), dock) != dock;
+    drop(last);
+    if changed {
+        trace(format!("pill: docked={} dock={dock:?}", docked(app)));
+        let _ = app.emit("sky:dock", dock_info(app));
+    }
+}
+
+/// Put the pill where it belongs.
+fn place_pill(app: &AppHandle) {
+    look_for_pill(app);
+    fit_pill(app);
+}
+
+/// Give the pill the width its page asked for last, at the place found last. Only the main thread
+/// does this, with what holds at that moment. When every thread set the size it knew of, an old
+/// width could arrive after the new one, and the words stayed cut off.
+fn fit_pill(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let app = &handle;
+        let (st, Some(w)) = (shared(app), window(app, "pill")) else { return };
+        let Some((_, spot)) = *st.spot.lock().unwrap() else { return };
+        let width = {
+            let mut sizes = st.sizes.lock().unwrap();
+            let size = sizes.entry("pill".into()).or_insert((180, 0));
+            size.1 = spot.height as u32;
+            size.0
+        };
+        let x = match spot.edge {
+            Edge::Left(x) => x,
+            Edge::Right(x) => x - width as i32,
+        };
+        // The dock has one fixed home; only the floating pill remembers where it was dragged.
+        let kept = if st.dock.lock().unwrap().0 > 0 { None } else { saved_point(&setting(app, "pillPos")) };
+        let (x, y) = kept.unwrap_or((x, spot.y));
+        let _ = w.set_size(PhysicalSize::new(width, spot.height as u32));
+        let _ = w.set_position(PhysicalPosition::new(x, y));
+    });
 }
 
 /// The taskbar pill has its own webview, so it only exists in "taskbar" mode.
@@ -1844,7 +1899,9 @@ fn set_content_size(app: AppHandle, window: WebviewWindow, width: f64, height: f
                 return;
             }
             st.sizes.lock().unwrap().insert("pill".into(), (width, previous.1));
-            place_pill(&app);
+            fit_pill(&app);
+            // The taskbar's buttons may have moved since the last look.
+            off_main(&app, place_pill);
         }
         "quick" => {
             let beside = st.quick.lock().unwrap().beside;
@@ -1958,7 +2015,7 @@ fn dock_info(app: &AppHandle) -> Value {
 #[tauri::command]
 fn get_dock(app: AppHandle) -> Value {
     // Measure now: the strip's page can ask before the window has been placed for the first time.
-    let _ = pill_geometry(&app, 0);
+    look_for_pill(&app);
     trace(format!("get_dock -> {}", dock_info(&app)));
     dock_info(&app)
 }
@@ -1977,7 +2034,15 @@ async fn check_for_updates(app: AppHandle) -> Value {
 
 #[tauri::command]
 fn install_update(app: AppHandle) {
-    app.state::<Updater>().install(&app);
+    start_update(&app);
+}
+
+fn start_update(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        app.state::<Updater>().update(&app).await;
+        update_tray(&app); // still here: it failed
+    });
 }
 
 #[tauri::command]
@@ -2039,6 +2104,7 @@ fn main() {
                 announcing: Mutex::new(()),
                 rain_told: Mutex::default(),
                 dock: Mutex::new((0, false)),
+                spot: Mutex::new(None),
                 started: std::time::Instant::now(),
                 pending_section: Mutex::new(None),
                 quick: Mutex::new(Quick::default()),
